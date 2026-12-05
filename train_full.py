@@ -18,6 +18,13 @@ CLASS_WEIGHT_MODE       = "sqrt"  # "sqrt" (smoothed 2.8x max/min ratio), "none"
 EARLY_STOPPING_PATIENCE = 6       # increased from 4 to 6 to prevent premature cutoff
 REDUCE_LR_PATIENCE      = 3       # increased from 2 to 3 to prevent rapid learning rate decay
 
+# Fine-tune from the existing models instead of from ImageNet (off by default).
+WARM_START = False   # True: each stage starts from the current models/stageN_model.keras (backed up first)
+FREEZE_BN  = False   # True: keep BatchNorm layers frozen (inference mode) while fine-tuning
+# The Dec 2026 retrain (Stage 0 93.9%, Stage 1 95.6% test accuracy) used:
+#   STAGES = [0, 1]; WARM_START = True; FREEZE_BN = True; EPOCHS_HEAD = 0; EPOCHS_FINE = 15
+#   and LR_FINE = 1e-4, FINE_TUNE_LAYERS = 60 in the fixed line above. See reform_results/training_notes.md.
+
 import os, sys, json, time, shutil, subprocess, datetime, platform
 from pathlib import Path
 from collections import Counter
@@ -31,6 +38,17 @@ from keras.applications.mobilenet_v2 import preprocess_input
 from sklearn.utils.class_weight import compute_class_weight
 from sklearn.metrics import classification_report, confusion_matrix
 from PIL import Image
+
+# Models saved on Linux/WSL store weight paths with "/" and fail to load on Windows (and vice versa).
+# Same compatibility patch as src/server.py and src/app.py.
+from keras.src.saving import saving_lib as _saving_lib
+_orig_h5_get = _saving_lib.H5IOStore.get
+def _safe_h5_get(self, path):
+    res = _orig_h5_get(self, path)
+    if not res and path:
+        res = _orig_h5_get(self, path.replace("/", "\\") if "/" in path else path.replace("\\", "/"))
+    return res
+_saving_lib.H5IOStore.get = _safe_h5_get
 
 def find_root():
     p = Path.cwd().resolve()
@@ -170,8 +188,9 @@ def build_train(raw, n, tag):
     ds, mode = cached(raw, n, tag)
     ds = ds.shuffle(min(n, 4096), seed=SEED, reshuffle_each_iteration=True)
     ds = ds.batch(BATCH).map(augment, num_parallel_calls=AUTOTUNE).map(prep, num_parallel_calls=AUTOTUNE)
-    opts = tf.data.Options(); opts.deterministic = False
-    return ds.with_options(opts).prefetch(AUTOTUNE), mode
+    # Keep tf.data deterministic: image_dataset_from_directory zips a parallel image-loading map with the
+    # labels, and deterministic=False lets images drift out of step with their labels (wrong labels in training).
+    return ds.prefetch(AUTOTUNE), mode
 
 def build_eval(raw, n, tag):
     ds, mode = cached(raw, n, tag)
@@ -204,16 +223,25 @@ def enable_fine_tuning(model, base):
     base.trainable = True
     for layer in base.layers[:-FINE_TUNE_LAYERS]:
         layer.trainable = False
+    if FREEZE_BN:
+        for layer in base.layers:
+            if isinstance(layer, layers.BatchNormalization):
+                layer.trainable = False
     model.compile(optimizer=keras.optimizers.Adam(learning_rate=LR_FINE),
                   loss="categorical_crossentropy", metrics=["accuracy"])
 
+def copy_weights_by_name(src, dst):
+    # Layer by layer, so it does not depend on which layers were trainable when either model was built or saved.
+    for layer in dst.layers:
+        if layer.weights:
+            layer.set_weights(src.get_layer(layer.name).get_weights())
+
 def save_as_float32(model, num_classes, path):
+    # Always save a fresh float32 copy: no mixed-precision policy and no optimizer state (about 10 MB instead of 25 MB).
     policy = keras.mixed_precision.global_policy().name
-    if policy == "float32":
-        model.save(str(path)); return
     keras.mixed_precision.set_global_policy("float32")
     clean, _ = build_model(num_classes, weights=None)
-    clean.set_weights(model.get_weights())
+    copy_weights_by_name(model, clean)
     keras.mixed_precision.set_global_policy(policy)
     clean.save(str(path))
 
@@ -279,10 +307,18 @@ def train_stage(stage):
     print(f"Saved an augmentation preview: {OUT / f'aug_preview_stage{stage}.jpg'}  (look at it once)")
 
     model, base = build_model(len(class_names))
-    th, cb = make_callbacks()
-    print(f"\n[PHASE 1] top layer, up to {EP_H} epoch(s)")
-    model.fit(train_ds, epochs=EP_H, validation_data=val_ds, class_weight=class_weights, callbacks=cb, verbose=2)
-    head_times = th.times
+    if WARM_START:
+        src_path = MODELS / f"stage{stage}_model.keras"
+        old = keras.models.load_model(str(src_path), compile=False)
+        copy_weights_by_name(old, model); del old
+        l0, a0 = model.evaluate(val_ds, verbose=0)
+        print(f"[WARM START] from {src_path.name}: val accuracy {a0*100:.2f}%  loss {l0:.4f}")
+    head_times = []
+    if EP_H > 0:
+        th, cb = make_callbacks()
+        print(f"\n[PHASE 1] top layer, up to {EP_H} epoch(s)")
+        model.fit(train_ds, epochs=EP_H, validation_data=val_ds, class_weight=class_weights, callbacks=cb, verbose=2)
+        head_times = th.times
     fine_times = []
     if EP_F > 0:
         enable_fine_tuning(model, base)

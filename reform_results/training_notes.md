@@ -323,3 +323,44 @@ Approved cleanup of temporary working folders executed:
 - `data/`: Full 22,867 ingested dataset intact.
 - `scripts/` and `src/`: Protected code untouched.
 - `git status`: Zero staged commits, zero git pushes, branch `training-run-1`.
+
+---
+
+## 11. Label-Alignment Bug Fix & Retrain (Dec 2026)
+
+### Root cause: training labels were scrambled
+`build_train()` in `train_full.py`, `train_dryrun.py` and `train.ipynb` set `tf.data.Options().deterministic = False`. That option applies to the **whole** input pipeline, including the parallel image-loading `map` inside `image_dataset_from_directory`, which is zipped with the label list by position. With determinism off, images drift out of step with their labels, and the in-memory cache then freezes the wrong pairs for every epoch. Validation and test pipelines did not set the option, so the pipeline's label check (which only inspects validation data) still passed.
+
+Evidence (develop's Stage 0 model scored on the same 1,600 training images):
+
+| Pipeline | Accuracy |
+|---|---|
+| `deterministic = True` | 69.0% |
+| `deterministic = False` (as trained) | 47.4% |
+
+This explains the symptoms in sections 8 and 9: training accuracy stuck at 20-45% while validation was higher, and Stage 1 dropping from 74.67% to 65.19%. **Fix:** the option is removed from all three files.
+
+### Retrain settings
+Each stage was fine-tuned from the best existing model rather than from ImageNet:
+- Stage 0 started from develop's model (66.24% test); Stage 1 from main's model (74.67% test). Weights are copied layer by layer by name.
+- Phase 1 skipped (`EPOCHS_HEAD = 0`); phase 2 fine-tunes the last 60 MobileNetV2 layers at `LR_FINE = 1e-4` for 15 epochs with BatchNorm frozen; `sqrt` class weights, early-stopping patience 6, LR patience 3.
+- CPU only (AMD Ryzen 7 7840HS, TensorFlow 2.15 on native Windows): Stage 0 17.5 min, Stage 1 14.3 min.
+- `train_full.py` now has `WARM_START` and `FREEZE_BN` options; the CONFIG comment lists the exact values to reproduce this run.
+
+### Test results (same test splits as above)
+| Model | main (old) | develop (Nov 2026) | **retrained** |
+|---|---|---|---|
+| Stage 0 accuracy | 65.66% | 66.24% | **93.88%** |
+| Stage 0 macro F1 | 0.619 | 0.473 | **0.922** |
+| Stage 1 accuracy | 74.67% | 65.19% | **95.56%** |
+| Stage 1 macro F1 | 0.719 | 0.660 | **0.959** |
+
+Every class improved over both earlier models (Stage 0 per-class F1 0.86-0.96, Stage 1 0.93-0.98; `remote` 0.98). Full reports: `stage0_test_report.txt`, `stage1_test_report.txt`, `training_summary.json`. Weakest spot: 21 of 865 plastic test images predicted as `metal` (metal precision 0.77).
+
+### Verified in the app
+FastAPI (`/api/health`, `/api/step1-classify`) and Streamlit both load the new models. 24 test images, two per class across both stages, were routed correctly except one `other_plastic` image predicted `tv_panel` at 59% confidence, which the server's 70% threshold already falls back to `other_plastic`.
+
+### Repository cleanup
+- `models_backup/` is no longer tracked and is git-ignored (the workflow says never to commit it); local copies are kept.
+- Removed duplicate root `training_log.txt` / `training_notes.md` (identical to the copies here) and the stale model copies in `reform_results/` (the production models live in `models/`).
+- Saved models no longer include optimizer state (about 9.6 MB each instead of 25 MB).

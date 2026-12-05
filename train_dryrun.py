@@ -170,8 +170,9 @@ def build_train(raw, n, tag):
     ds, mode = cached(raw, n, tag)
     ds = ds.shuffle(min(n, 4096), seed=SEED, reshuffle_each_iteration=True)
     ds = ds.batch(BATCH).map(augment, num_parallel_calls=AUTOTUNE).map(prep, num_parallel_calls=AUTOTUNE)
-    opts = tf.data.Options(); opts.deterministic = False
-    return ds.with_options(opts).prefetch(AUTOTUNE), mode
+    # Keep tf.data deterministic: image_dataset_from_directory zips a parallel image-loading map with the
+    # labels, and deterministic=False lets images drift out of step with their labels (wrong labels in training).
+    return ds.prefetch(AUTOTUNE), mode
 
 def build_eval(raw, n, tag):
     ds, mode = cached(raw, n, tag)
