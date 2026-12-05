@@ -1,11 +1,13 @@
 """
 download_datasets.py
 Downloads e-waste datasets from Kaggle and organises them into the
-train/val/test folder structure expected by train.ipynb.
+train/val/test folder structure used by the training scripts.
+
+Kaggle credentials are read from ~/.kaggle/kaggle.json or from the
+KAGGLE_USERNAME and KAGGLE_KEY environment variables.
 
 Run with:
-    conda activate reform
-    python download_datasets.py
+    python scripts/download_datasets.py
 """
 
 import os
@@ -17,9 +19,6 @@ import zipfile
 from pathlib import Path
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
-os.environ["KAGGLE_USERNAME"] = "lancer9819"
-os.environ["KAGGLE_KEY"]      = "19a17c62f4a9bd61b7a0873b4448f8d1"
-
 from kaggle.api.kaggle_api_extended import KaggleApi
 
 api = KaggleApi()
@@ -351,7 +350,7 @@ for stage in ["stage0", "stage1"]:
         print(f"  [{split}] total={total}  " +
               "  ".join(f"{c}:{n}" for c, n in counts.items()))
 
-print("\nDone. You can now upload data/ to Google Drive and run train.ipynb on Colab.")
+print("\nDone. data/ is ready for training (see scripts/train_full.py).")
 
 # Save a summary JSON for reference
 summary = {}

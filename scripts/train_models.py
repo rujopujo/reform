@@ -156,7 +156,7 @@ def enable_fine_tuning(model: Model, base: Model, num_layers: int = FINE_TUNE_LA
     base.trainable = True
     for layer in base.layers[:-num_layers]:
         layer.trainable = False
-    
+
     model.compile(
         optimizer=keras.optimizers.Adam(learning_rate=LR_FINE),
         loss="categorical_crossentropy",
@@ -185,7 +185,7 @@ def train_stage(stage_num: int, epochs_head: int, epochs_fine: int, batch_size: 
         keras.callbacks.EarlyStopping(monitor="val_loss", patience=4, restore_best_weights=True, verbose=1),
         keras.callbacks.ReduceLROnPlateau(monitor="val_loss", factor=0.5, patience=2, min_lr=1e-7, verbose=1)
     ]
-    
+
     model.fit(
         train_gen,
         epochs=epochs_head,

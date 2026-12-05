@@ -1,33 +1,20 @@
 # ReForm Training Workflow
 
-Step-by-step guide for training the ReForm e-waste classifier with Google Antigravity. Written so that a person or an AI agent can follow it without prior knowledge of the project. Version of 19 Nov 2026. Repo: https://github.com/rujopujo/reform
-
+Step-by-step guide for adding training images to ReForm and retraining both classifiers. It assumes no prior knowledge of the project.
 
 ## How to use this document
 
-- **With the Antigravity agent:** put this file (the PDF, or the .md copy, which agents read more reliably) in the project folder, open the folder in Antigravity, and in the agent chat attach it with `@` (or give its path) and paste the **Agent brief** below.
-- **By hand:** follow Parts 2 to 10 in order and run every command in a terminal opened in the repo folder.
+- Follow Parts 2 to 10 in order and run every command in a terminal opened in the repo folder.
 - Every step ends with a **CHECK**. Do not move on until the check passes.
-- A **STOP** means: pause and ask the project owner (the person who gave you this) before continuing.
-- The four helper scripts mentioned here (`prep_images.py`, `check_data.py`, `eval_test.py`, `crop_yolo.py`) come in a separate zip file. They were tested on sample data with the repo's own `train_models.py`.
+- A **STOP** means: pause and ask the project owner before continuing.
+- The helper scripts used here (`prep_images.py`, `check_data.py`, `eval_test.py`, `crop_yolo.py`) are in `scripts/`.
+- Keep a log of commands run, image counts, problems and final metrics in `reform_results/training_notes.md`.
 
+### Rules
 
-### Agent brief (paste this into the agent)
-
-```
-You are helping me train the ReForm e-waste image classifier. Follow the attached
-workflow document step by step, in order. Rules:
-1. Work on a new git branch. Never push. Never commit images, temp_datasets/, models_backup/
-   or any token or API key.
-2. Do not edit existing files in scripts/ or src/. You may ADD the four helper scripts
-   from the zip (prep_images.py, check_data.py, eval_test.py, crop_yolo.py) to scripts/.
-3. Do NOT run scripts/download_datasets.py. It contains a hard-coded Kaggle key.
-4. After every step, run its CHECK and show me the output. If a check fails, fix it or
-   ask me. Do not skip ahead.
-5. Stop and ask me at every STOP.
-6. Ask before deleting anything. Back up models/ before training.
-7. Keep a log in training_notes.md: commands run, image counts, problems, final metrics.
-```
+1. Work on a new git branch. Never commit `temp_datasets/`, `models_backup/`, or any token or API key.
+2. Do not edit existing files in `scripts/` or `src/` without asking.
+3. Ask before deleting anything. Back up `models/` before training.
 
 
 ## Part 0. What you are doing
@@ -50,7 +37,7 @@ ReForm identifies e-waste from a photo in two steps. **Stage 0** sorts the mater
 |---|---|
 | Work on a new branch: `git checkout -b training-run-1`. | Do not push, and do not run `git add .` (new images and datasets would be added). |
 | Add the new helper scripts to `scripts/`. | Do not edit `train_models.py`, `add_images.py` or anything in `src/`. If a change is truly needed, STOP and ask. |
-| Use your own Kaggle and Roboflow tokens, stored in `~/.kaggle/kaggle.json` and an environment variable. | Never paste a token into a file, a command that gets saved, or a commit. Never run `scripts/download_datasets.py`: it has someone else's Kaggle key written into it. |
+| Use your own Kaggle and Roboflow tokens, stored in `~/.kaggle/kaggle.json` and an environment variable. | Never paste a token into a file, a command that gets saved, or a commit. |
 | Train on **raw** images only. | Do not use folders named *Augmented*. Copies of one photo can land in both train and test and fake a high accuracy. |
 | Look at sample images from every class you add (Part 5). | Do not add a class of images you have not looked at. |
 | Back up `models/` before training. | Do not delete anything without asking. |
@@ -97,9 +84,9 @@ pip install kaggle roboflow
 > **CHECK.** This prints `2.15.x` and no error: `python -c "import tensorflow as tf, sklearn, PIL; print(tf.__version__)"`
 
 
-### 2.4 Add the helper scripts
+### 2.4 Create the working folders
 
-Unzip `reform_helper_scripts.zip` and copy `prep_images.py`, `check_data.py`, `eval_test.py` and `crop_yolo.py` into the repo's `scripts/` folder. These are new files; nothing existing is changed. Then create the working folders:
+The helper scripts (`prep_images.py`, `check_data.py`, `eval_test.py`, `crop_yolo.py`) are already in `scripts/`. Create the working folders:
 
 ```
 mkdir temp_datasets
@@ -374,7 +361,7 @@ Copy the two accuracy numbers into `training_notes.md` as **old model**. Then re
 
 ## Part 7. Train
 
-> **NOTE.** **Faster option:** the separate notebook `train.ipynb` trains the same models and writes the same files, but with a cached input pipeline, mixed precision on NVIDIA GPUs, an automatic time estimate, an automatic backup and an overwrite guard. Put it in the repo root and run it instead of 7.1 and 7.2: its dry run (`DRY_RUN = True`) replaces 7.1 and its real run replaces 7.2. Parts 8 to 10 still apply. The notebook already writes the test reports from Part 8 into `models/`.
+> **NOTE.** **Faster option:** the notebook `notebooks/train_pipeline.ipynb` (also available as `scripts/train_full.py`) trains the same models and writes the same files, but with a cached input pipeline, mixed precision on NVIDIA GPUs, an automatic time estimate, an automatic backup and an overwrite guard. Put it in the repo root and run it instead of 7.1 and 7.2: its dry run (`DRY_RUN = True`) replaces 7.1 and its real run replaces 7.2. Parts 8 to 10 still apply. The notebook already writes the test reports from Part 8 into `models/`.
 
 
 ### 7.1 Dry run (one epoch of each phase)
@@ -474,7 +461,7 @@ Stop the server with Ctrl+C when done.
 | `Found 0 images belonging to 0 classes` | Wrong folder layout. `data/stageN/train/<class>/image.jpg` is required. Run `check_data.py`. |
 | `ResourceExhaustedError` or out of memory | `--batch-size 16` or `8`. |
 | `Unable to open file` / download failure for weights | No internet on the first run. Connect and retry. |
-| Kaggle 401 or 403, or `Authentication required` | Run `kaggle auth login`, or set `KAGGLE_API_TOKEN` to a token from your own account. Never use the key in `download_datasets.py`. |
+| Kaggle 401 or 403, or `Authentication required` | Run `kaggle auth login`, or set `KAGGLE_API_TOKEN` to a token from your own account. |
 | `unrecognized arguments: -d` | Your Kaggle tool is the new 2.x version: give the dataset name without `-d`, as in Part 4.4. |
 | Roboflow `version not found` or `project not found` | Check workspace, project and version on the dataset page. Try another version number, or use the website's Download Dataset button. |
 | `cannot identify image file` | A corrupt image. The `stage` command removes these. Re-stage that class. |

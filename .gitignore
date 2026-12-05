@@ -27,5 +27,10 @@ temp_datasets/
 .DS_Store
 Thumbs.db
 
-# Local model backups made by the training scripts (never commit; see ReForm_Training_Workflow.md)
+# Local model backups made by the training scripts
 models_backup/
+
+# Local tool settings
+CLAUDE.md
+.claude/
+.idea/

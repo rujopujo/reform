@@ -1,7 +1,7 @@
 # ============================ CONFIG (the only cell to edit) ============================
 STAGES              = [0]         # 0 = material sorter only (preserves Stage 1 model)
-DRY_RUN             = False       # True: timing run, saves to models/_dryrun, never overwrites real models
-CONFIRM_OVERWRITE   = True        # a human must set this True before a real run may replace models/
+DRY_RUN             = True        # True: timing run, saves to models/_dryrun, never overwrites real models
+CONFIRM_OVERWRITE   = False       # a human must set this True before a real run may replace models/
 EPOCHS_HEAD         = 15          # phase 1 (top layer only); same default as train_models.py
 EPOCHS_FINE         = 10          # phase 2 (last 30 layers);  same default as train_models.py
 BATCH_SIZE          = None        # None = automatic (64 on GPU, 32 on CPU)
@@ -18,13 +18,6 @@ CLASS_WEIGHT_MODE       = "sqrt"  # "sqrt" (smoothed 2.8x max/min ratio), "none"
 EARLY_STOPPING_PATIENCE = 6       # increased from 4 to 6 to prevent premature cutoff
 REDUCE_LR_PATIENCE      = 3       # increased from 2 to 3 to prevent rapid learning rate decay
 
-# Fine-tune from the existing models instead of from ImageNet (off by default).
-WARM_START = False   # True: each stage starts from the current models/stageN_model.keras (backed up first)
-FREEZE_BN  = False   # True: keep BatchNorm layers frozen (inference mode) while fine-tuning
-# The Dec 2026 retrain (Stage 0 93.9%, Stage 1 95.6% test accuracy) used:
-#   STAGES = [0, 1]; WARM_START = True; FREEZE_BN = True; EPOCHS_HEAD = 0; EPOCHS_FINE = 15
-#   and LR_FINE = 1e-4, FINE_TUNE_LAYERS = 60 in the fixed line above. See reform_results/training_notes.md.
-
 import os, sys, json, time, shutil, subprocess, datetime, platform
 from pathlib import Path
 from collections import Counter
@@ -33,29 +26,18 @@ import numpy as np
 import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers, Model
-from keras.applications import MobileNetV2
-from keras.applications.mobilenet_v2 import preprocess_input
+from tensorflow.keras.applications import MobileNetV2
+from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
 from sklearn.utils.class_weight import compute_class_weight
 from sklearn.metrics import classification_report, confusion_matrix
 from PIL import Image
-
-# Models saved on Linux/WSL store weight paths with "/" and fail to load on Windows (and vice versa).
-# Same compatibility patch as src/server.py and src/app.py.
-from keras.src.saving import saving_lib as _saving_lib
-_orig_h5_get = _saving_lib.H5IOStore.get
-def _safe_h5_get(self, path):
-    res = _orig_h5_get(self, path)
-    if not res and path:
-        res = _orig_h5_get(self, path.replace("/", "\\") if "/" in path else path.replace("\\", "/"))
-    return res
-_saving_lib.H5IOStore.get = _safe_h5_get
 
 def find_root():
     p = Path.cwd().resolve()
     for q in [p, *p.parents]:
         if (q / "scripts" / "train_models.py").exists():
             return q
-    raise RuntimeError("Open this notebook from inside the reform repo folder "
+    raise RuntimeError("Run this from inside the reform repo folder "
                        "(could not find scripts/train_models.py above the current folder).")
 ROOT = find_root(); os.chdir(ROOT)
 DATA, MODELS = ROOT / "data", ROOT / "models"
@@ -63,7 +45,7 @@ DATA, MODELS = ROOT / "data", ROOT / "models"
 import keras as _keras_pkg
 KERAS_V = _keras_pkg.__version__
 if int(KERAS_V.split(".")[0]) >= 3:
-    raise RuntimeError(f"Keras {KERAS_V} found. This notebook and the repo need TensorFlow 2.15 "
+    raise RuntimeError(f"Keras {KERAS_V} found. This script and the repo need TensorFlow 2.15 "
                        "(Keras 2). Install: pip install 'tensorflow-cpu>=2.15,<2.16'. If you changed TensorFlow on "
                        "purpose to use a GPU, STOP and ask the owner.")
 
@@ -223,25 +205,16 @@ def enable_fine_tuning(model, base):
     base.trainable = True
     for layer in base.layers[:-FINE_TUNE_LAYERS]:
         layer.trainable = False
-    if FREEZE_BN:
-        for layer in base.layers:
-            if isinstance(layer, layers.BatchNormalization):
-                layer.trainable = False
     model.compile(optimizer=keras.optimizers.Adam(learning_rate=LR_FINE),
                   loss="categorical_crossentropy", metrics=["accuracy"])
 
-def copy_weights_by_name(src, dst):
-    # Layer by layer, so it does not depend on which layers were trainable when either model was built or saved.
-    for layer in dst.layers:
-        if layer.weights:
-            layer.set_weights(src.get_layer(layer.name).get_weights())
-
 def save_as_float32(model, num_classes, path):
-    # Always save a fresh float32 copy: no mixed-precision policy and no optimizer state (about 10 MB instead of 25 MB).
     policy = keras.mixed_precision.global_policy().name
+    if policy == "float32":
+        model.save(str(path)); return
     keras.mixed_precision.set_global_policy("float32")
     clean, _ = build_model(num_classes, weights=None)
-    copy_weights_by_name(model, clean)
+    clean.set_weights(model.get_weights())
     keras.mixed_precision.set_global_policy(policy)
     clean.save(str(path))
 
@@ -307,18 +280,10 @@ def train_stage(stage):
     print(f"Saved an augmentation preview: {OUT / f'aug_preview_stage{stage}.jpg'}  (look at it once)")
 
     model, base = build_model(len(class_names))
-    if WARM_START:
-        src_path = MODELS / f"stage{stage}_model.keras"
-        old = keras.models.load_model(str(src_path), compile=False)
-        copy_weights_by_name(old, model); del old
-        l0, a0 = model.evaluate(val_ds, verbose=0)
-        print(f"[WARM START] from {src_path.name}: val accuracy {a0*100:.2f}%  loss {l0:.4f}")
-    head_times = []
-    if EP_H > 0:
-        th, cb = make_callbacks()
-        print(f"\n[PHASE 1] top layer, up to {EP_H} epoch(s)")
-        model.fit(train_ds, epochs=EP_H, validation_data=val_ds, class_weight=class_weights, callbacks=cb, verbose=2)
-        head_times = th.times
+    th, cb = make_callbacks()
+    print(f"\n[PHASE 1] top layer, up to {EP_H} epoch(s)")
+    model.fit(train_ds, epochs=EP_H, validation_data=val_ds, class_weight=class_weights, callbacks=cb, verbose=2)
+    head_times = th.times
     fine_times = []
     if EP_F > 0:
         enable_fine_tuning(model, base)
@@ -342,16 +307,7 @@ for s in STAGES:
     train_stage(s)
 
 keras.mixed_precision.set_global_policy("float32")
-existing_summary_path = OUT / "training_summary.json"
-stages_summary = {}
-if existing_summary_path.exists():
-    try:
-        prev_data = json.loads(existing_summary_path.read_text(encoding="utf-8"))
-        if "stages" in prev_data and isinstance(prev_data["stages"], dict):
-            stages_summary = prev_data["stages"]
-    except Exception:
-        pass
-
+SUMMARY = {}
 for s in STAGES:
     R = RESULTS[s]; names = R["class_names"]
     model = keras.models.load_model(str(R["model_path"]), compile=False)
@@ -371,17 +327,28 @@ for s in STAGES:
     text = "\n".join(lines)
     print(text + "\n")
     (OUT / f"stage{s}_test_report.txt").write_text(text, encoding="utf-8")
-    stages_summary[str(s)] = dict(test_accuracy=acc, val_accuracy=R["val_acc"], classes=names, n_train=R["n_train"],
-                                  n_val=R["n_val"], n_test=R["n_test"], minutes=round(R["minutes"], 1))
-
+    SUMMARY[s] = dict(test_accuracy=acc, val_accuracy=R["val_acc"], classes=names, n_train=R["n_train"],
+                      n_val=R["n_val"], n_test=R["n_test"], minutes=round(R["minutes"], 1))
 (OUT / "training_summary.json").write_text(json.dumps(
     dict(dry_run=DRY_RUN, tensorflow=tf.__version__, gpu=[g.name for g in gpus], mixed_precision=USE_MIXED,
-         batch_size=BATCH, stages=stages_summary), indent=2), encoding="utf-8")
+         batch_size=BATCH, stages=SUMMARY), indent=2), encoding="utf-8")
 print("Saved training_summary.json and test reports in", OUT)
 
 print(f"{'DRY RUN' if DRY_RUN else 'REAL RUN'} finished. Files are in {OUT}\n")
 for s in STAGES:
-    S_ = stages_summary[str(s)]
+    S_ = SUMMARY[s]
     print(f"Stage {s}: val acc {S_['val_accuracy']*100:.1f}% | test acc {S_['test_accuracy']*100:.1f}% | "
           f"{S_['n_train']} train images | {S_['minutes']:.1f} min")
-print("\nTraining complete.")
+if DRY_RUN:
+    total = 0.0
+    for s in STAGES:
+        R = RESULTS[s]
+        warm_head = R["head_times"][-1] if R["head_times"] else 0
+        fine = np.mean(R["fine_times"]) if R["fine_times"] else warm_head
+        est = (EPOCHS_HEAD * warm_head + EPOCHS_FINE * fine) / 60
+        total += est
+        print(f"Stage {s}: epoch times head={['%.0fs' % t for t in R['head_times']]} fine={['%.0fs' % t for t in R['fine_times']]}"
+              f"  ->  full run at most about {est:.0f} min (early stopping often ends sooner)")
+    print(f"\nESTIMATED FULL RUN, all stages: at most about {total:.0f} min ({total/60:.1f} h), plus about 1 min of loading per stage.")
+    print("\nSTOP: show this estimate to the user. If approved, set DRY_RUN = False and CONFIRM_OVERWRITE = True "
+          "in CONFIG and run the script again.")

@@ -1,6 +1,6 @@
 # organise_dataset.py
 # Converts the Roboflow "E-Waste Detector" folder dataset into the
-# train / val / test structure expected by train.ipynb.
+# train / val / test structure used by the training scripts.
 #
 # Source:  C:/Users/iomth/Desktop/E-Waste Detector.v1i.folder/
 # Target:  G:/clg/ReForm/data/

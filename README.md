@@ -84,14 +84,14 @@ Open http://127.0.0.1:7860. The front end in `static/` is a progressive web app:
 The tunnel scripts start the FastAPI server and expose it over HTTPS through a Cloudflare quick tunnel (`trycloudflare.com`), so a phone camera can be used without port forwarding:
 
 ```bat
-start_tunnel.bat
+scripts\start_tunnel.bat
 ```
 
 ```powershell
-.\start_tunnel.ps1
+.\scripts\start_tunnel.ps1
 ```
 
-Copies of both scripts are also in `scripts/`. See [docs/PWA_CLOUDFLARE_GUIDE.md](docs/PWA_CLOUDFLARE_GUIDE.md) for installing the app on iOS and Android.
+See [docs/PWA_CLOUDFLARE_GUIDE.md](docs/PWA_CLOUDFLARE_GUIDE.md) for installing the app on iOS and Android.
 
 ### Run the Streamlit app
 
@@ -138,11 +138,13 @@ python scripts/add_images.py --status    # class counts per split
 
 ### Train
 
-The shipped models were trained with `train_full.py`, using MobileNetV2 transfer learning with class weights for the imbalanced classes. Settings are in the `CONFIG` block at the top of the file, and the comment there records the recipe used for the current models. A run replaces the files in `models/`, and the previous models are backed up to `models_backup/` first. `train_dryrun.py` is a timing run of the same pipeline; it writes to `models/_dryrun/` and never touches the real models.
+The shipped models were trained with `scripts/train_full.py`, using MobileNetV2 transfer learning with class weights for the imbalanced classes. Settings are in the `CONFIG` block at the top of the file, and the comment there records the recipe used for the current models. A run replaces the files in `models/`, and the previous models are backed up to `models_backup/` first. `scripts/train_dryrun.py` is a timing run of the same pipeline; it writes to `models/_dryrun/` and never touches the real models.
 
 ```bash
-python train_full.py
+python scripts/train_full.py
 ```
+
+The same pipeline is available as a notebook in `notebooks/train_pipeline.ipynb`.
 
 `scripts/train_models.py` is a simpler command-line trainer:
 
@@ -150,7 +152,7 @@ python train_full.py
 python scripts/train_models.py --stage 1     # or --stage 0, --stage all
 ```
 
-`notebooks/train.ipynb` compares MobileNetV2, EfficientNetB0 and MobileNetV3Large; the results are in [models/model_comparison.json](models/model_comparison.json). Training history and notes are in [reform_results/training_notes.md](reform_results/training_notes.md).
+`notebooks/backbone_comparison.ipynb` compares MobileNetV2, EfficientNetB0 and MobileNetV3Large; the results are in [models/model_comparison.json](models/model_comparison.json). The full data-collection and training procedure is in [docs/TRAINING_WORKFLOW.md](docs/TRAINING_WORKFLOW.md); training history is in [reform_results/training_notes.md](reform_results/training_notes.md).
 
 Do not set `tf.data.Options().deterministic = False` in any training pipeline. `image_dataset_from_directory` pairs images with labels through a parallel map, and non-deterministic ordering mislabels the training data.
 
@@ -165,8 +167,10 @@ reform/
 ├── static/                     Web front end (PWA): index.html, style.css, app.js,
 │                               manifest.webmanifest, sw.js, icons/
 ├── scripts/
-│   ├── add_images.py           Dataset ingestion and splitting
+│   ├── train_full.py           Training script for the shipped models
+│   ├── train_dryrun.py         Timing run (writes to models/_dryrun)
 │   ├── train_models.py         Command-line trainer
+│   ├── add_images.py           Dataset ingestion and splitting
 │   ├── download_datasets.py    Kaggle dataset downloader
 │   ├── organise_dataset.py     Class mapping and folder layout
 │   ├── check_data.py           Dataset checks
@@ -186,10 +190,10 @@ reform/
 │   ├── stage0_classes.json, stage1_classes.json
 │   └── model_comparison.json   Backbone comparison
 ├── reform_results/             Test reports, training log and notes
-├── notebooks/train.ipynb       Model comparison notebook
-├── docs/                       Deployment and PWA/tunnel guides
-├── train_full.py               Training script for the shipped models
-├── train_dryrun.py             Timing run (writes to models/_dryrun)
+├── notebooks/
+│   ├── train_pipeline.ipynb    Notebook version of train_full.py
+│   └── backbone_comparison.ipynb  MobileNetV2 vs EfficientNetB0 vs MobileNetV3Large
+├── docs/                       Training workflow, deployment and PWA/tunnel guides
 ├── server.py, app.py           Entry points (delegate to src/)
 ├── Dockerfile
 ├── requirements.txt            Python dependencies

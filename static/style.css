@@ -1,4 +1,4 @@
-/* 
+/*
  * ReForm — State-of-the-art E-Waste AI Triage System
  * Custom Design System & Aesthetics (Vanilla CSS)
  */
@@ -8,7 +8,7 @@
   --bg-card: rgba(17, 24, 39, 0.85);
   --bg-card-elevated: rgba(26, 36, 56, 0.9);
   --bg-input: #0e1422;
-  
+
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-emerald: rgba(16, 185, 129, 0.3);
   --border-cyan: rgba(6, 182, 212, 0.3);
@@ -16,7 +16,7 @@
   --accent-emerald: #10b981;
   --accent-emerald-dark: #059669;
   --accent-emerald-glow: rgba(16, 185, 129, 0.25);
-  
+
   --accent-cyan: #06b6d4;
   --accent-cyan-glow: rgba(6, 182, 212, 0.25);
 
@@ -54,7 +54,7 @@
 
 body {
   background-color: var(--bg-main);
-  background-image: 
+  background-image:
     radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 50%),
     radial-gradient(at 100% 100%, rgba(6, 182, 212, 0.07) 0px, transparent 50%),
     radial-gradient(at 50% 50%, rgba(15, 23, 42, 0.4) 0px, transparent 100%);

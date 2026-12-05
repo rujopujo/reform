@@ -115,7 +115,7 @@ def ingest_images(source_dir: Path, device_name: str, is_plastic: bool = True, t
 
         for i, src_file in enumerate(img_list):
             file_stem = f"{clean_device}_{src_file.stem}_{random.randint(1000, 9999)}{src_file.suffix.lower()}"
-            
+
             # Copy to Stage 1
             dest1 = s1_target_dir / file_stem
             shutil.copy2(src_file, dest1)
@@ -130,7 +130,7 @@ def ingest_images(source_dir: Path, device_name: str, is_plastic: bool = True, t
     print(f"  -> Added {copied_s1} images to data/stage1/*/{clean_device}")
     if is_plastic:
         print(f"  -> Added {copied_s0} images to data/stage0/*/plastic (mirrored)")
-    
+
     print_status()
 
 

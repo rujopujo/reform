@@ -6,19 +6,17 @@ This guide explains how to run **ReForm** as an installable **Progressive Web Ap
 
 ## ⚡ 1-Click Launch (Easiest)
 
-We've provided automatic launcher scripts in the repository root:
+Launcher scripts are in `scripts/`. They can be run from any folder.
 
 ### On Windows Command Prompt / File Explorer:
-Double-click `start_tunnel.bat` (or run in cmd):
+Double-click `scripts\start_tunnel.bat`, or run it in cmd:
 ```bat
-start_tunnel.bat
-# or: scripts\start_tunnel.bat
+scripts\start_tunnel.bat
 ```
 
 ### On PowerShell:
 ```powershell
-.\start_tunnel.ps1
-# or: .\scripts\start_tunnel.ps1
+.\scripts\start_tunnel.ps1
 ```
 
 ### What the script does automatically:
