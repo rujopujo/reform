@@ -26,3 +26,6 @@ temp_datasets/
 # OS generated
 .DS_Store
 Thumbs.db
+
+# Local model backups made by the training scripts (never commit; see ReForm_Training_Workflow.md)
+models_backup/

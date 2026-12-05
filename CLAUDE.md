@@ -105,7 +105,8 @@ Three-stage design. A photo alone **cannot** identify polymer type (ABS, PC, HIP
 
 ## Known issues / gotchas
 
-- **`train.ipynb` cell 5 is corrupted** (class lists show `metaattery`, `mounel` etc.). It is never executed — Cell 4 (data paths, correct class lists) and Cell 8 (generators) run fine. Do **not** rely on cell 5; fix or delete it before committing the notebook.
+- **Never set `tf.data.Options().deterministic = False` in the training pipelines** (`train_full.py`, `train_dryrun.py`, `train.ipynb`). `image_dataset_from_directory` zips a parallel image-loading map with the labels, so non-determinism scrambles image/label pairs (this silently broke the Nov 2026 models; see `reform_results/training_notes.md` section 11).
+- Models saved on Linux/WSL need the H5 path-separator patch to load on Windows (already in `src/server.py`, `src/app.py` and `train_full.py`).
 - Empty folders (`cable_wire`, `charger_casing`) must be deleted before training, or the `GatherV2` "indices not in [0,N)" class-weight mismatch error occurs.
 - TensorFlow 2.15 requires CUDA 11.8 + cuDNN 8.6 for GPU; installed via `conda install -c nvidia cuda-toolkit=11.8 cudnn=8.6`.
 - No GPU available in Colab CPU mode; download models after training and keep them in `models/`.

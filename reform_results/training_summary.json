@@ -1,15 +1,13 @@
 {
   "dry_run": false,
-  "tensorflow": "2.15.1",
-  "gpu": [
-    "/physical_device:GPU:0"
-  ],
-  "mixed_precision": true,
-  "batch_size": 64,
+  "tensorflow": "2.15.0",
+  "gpu": [],
+  "mixed_precision": false,
+  "batch_size": 32,
   "stages": {
     "0": {
-      "test_accuracy": 0.4207474226804124,
-      "val_accuracy": 0.4230600595474243,
+      "test_accuracy": 0.9387886597938144,
+      "val_accuracy": 0.9403770565986633,
       "classes": [
         "PCB",
         "battery",
@@ -21,11 +19,11 @@
       "n_train": 8941,
       "n_val": 2281,
       "n_test": 1552,
-      "minutes": 4.5
+      "minutes": 17.5
     },
     "1": {
-      "test_accuracy": 0.6518711923411662,
-      "val_accuracy": 0.6317189931869507,
+      "test_accuracy": 0.9556135770234987,
+      "val_accuracy": 0.9574241638183594,
       "classes": [
         "keyboard",
         "mouse",
@@ -38,7 +36,7 @@
       "n_train": 7065,
       "n_val": 1879,
       "n_test": 1149,
-      "minutes": 2.0
+      "minutes": 14.3
     }
   }
 }
