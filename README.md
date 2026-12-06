@@ -6,36 +6,50 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
-ReForm identifies e-waste from a photo and tells you how to handle it. It sorts the item by material, identifies plastic items, reads the moulded resin code to confirm the polymer, and reports flame-retardant (BFR) risk, handling rules, reuse options and the relevant provisions of India's E-Waste (Management) Rules 2022.
+ReForm helps people get electronic waste to the right place. Take a photo of an item and ReForm identifies the material and the item, flags hazards such as batteries and flame-retardant (BFR) plastics, reads the moulded resin code to confirm the plastic, and lists the nearest recyclers authorised under India's E-Waste (Management) Rules. Every scan and drop-off is counted, so the effect can be measured.
 
 Live demo: [reform-ai.streamlit.app](https://reform-ai.streamlit.app)
 
-## How it works
+## The problem
 
-A photo cannot tell ABS, PC and HIPS apart, so ReForm classifies what it can see and reads the resin code for the rest.
+A large share of household e-waste in India goes to informal scrap dealers instead of authorised recyclers, where plastics may be burned and circuit boards acid-stripped for metal. People who want to do the right thing face three gaps: they don't know what an item is made of, they don't know which parts are hazardous, and they don't know where the nearest authorised recycler is. ReForm closes all three from one photo, on a phone, without needing a connection.
+
+## What it does
+
+- **Identifies the item.** Two image classifiers sort the photo by material (plastic, metal, circuit board, glass screen, battery) and, for plastics, by item type.
+- **Flags hazards.** Batteries, circuit boards and plastics likely to contain brominated flame retardants get handling and safety rules.
+- **Confirms the plastic.** A photo can't tell ABS, PC and HIPS apart, so ReForm reads the moulded ISO 11469 resin code (`>ABS<`, `>PC+ABS<`, …) with OCR.
+- **Says where to take it.** All 569 authorised dismantlers and recyclers from the Central Pollution Control Board (CPCB) list, searchable by distance or state, with a map link.
+- **Works offline.** Both classifiers also run in the browser with TensorFlow.js. The photo never leaves the phone, and identification and the recycler list keep working without a connection.
+- **Measures impact.** Scans, hazardous items flagged and drop-offs at authorised recyclers are counted on a dashboard. Events recorded offline upload when the connection returns.
+- **Knows when it isn't sure.** Blank or tiny photos are rejected, dark or blurry ones get a warning, and confidence is calibrated so that "70% sure" means what it says.
+
+## How it works
 
 ```text
 Item photo
     │
     ▼
-Stage 0: material classifier (MobileNetV2, 6 classes, 70% confidence threshold)
+Quality check: reject blank or tiny photos, warn if dark or blurry
+    │
+    ▼
+Stage 0: material classifier (MobileNetV2, 6 classes, calibrated, 70% threshold)
     ├─► metal, PCB, glass_screen, battery ──► recovery route from data/nonplastic_routes.json
     │
     ▼ plastic
-Stage 1: item classifier (MobileNetV2, 7 classes)
+Stage 1: item classifier (MobileNetV2, 7 classes, calibrated)
     │     low confidence or "unknown" falls back to other_plastic
     ▼
-Resin-code photo (optional)
+Resin-code photo (optional, needs the server)
     │     OpenCV (crop, CLAHE, adaptive threshold) → EasyOCR → fuzzy match
     ▼
 Result from data/knowledge_base.json
     ├── polymer (estimated from the item, or confirmed by the resin code)
-    ├── BFR risk and hazards
-    ├── handling, recycling and reuse guidance
-    └── E-Waste (Management) Rules 2022 note
+    ├── BFR risk, hazards, handling and reuse guidance
+    └── nearest authorised recyclers (data/recyclers.json) ──► drop-off recorded in the impact log
 ```
 
-Each prediction comes with a Grad-CAM heatmap showing which part of the image the model relied on.
+The web app chooses where to run the classifiers. Online, it uses the server, which also returns a Grad-CAM heatmap showing which part of the photo the model relied on. Offline, when the server is unreachable, or when **On-device** is switched on, it runs the same models in the browser.
 
 ### Classes
 
@@ -55,6 +69,22 @@ Accuracy on the held-out test split (15% of the dataset, not used in training):
 | Stage 1: plastic item | 1,149 | 95.6% |
 
 Per-class precision and recall are in [reform_results/stage0_test_report.txt](reform_results/stage0_test_report.txt) and [reform_results/stage1_test_report.txt](reform_results/stage1_test_report.txt). The most common remaining error is plastic predicted as metal.
+
+**Calibration.** Raw network confidence was slightly over-stated. `scripts/calibrate.py` fits a temperature on the validation split (results in [models/calibration.json](models/calibration.json)):
+
+| Model | Calibration error before → after | Share of test photos above 70% | Accuracy on those |
+|---|---|---|---|
+| Stage 0: material | 2.9% → 1.3% | 92.9% | 96.5% |
+| Stage 1: plastic item | 2.6% → 1.0% | 94.4% | 97.4% |
+
+**On-device models.** The TensorFlow.js models store weights as float16 (4.5 MB each). Run in the browser on the same test split, through the same quality check and calibration as the app:
+
+| Model | Server (Keras) | On device (TensorFlow.js) |
+|---|---|---|
+| Stage 0: material | 93.9% | 94.1% (1,460 / 1,552) |
+| Stage 1: plastic item | 95.6% | 95.0% (1,092 / 1,149) |
+
+None of the 1,552 Stage 0 test photos was rejected by the quality check; 36 (2.3%) got a dark or blurry warning. Classification takes about 0.1 s per photo in the browser (WebGL).
 
 ## Getting started
 
@@ -119,11 +149,40 @@ The FastAPI server publishes interactive OpenAPI docs at `/docs`.
 | `GET` | `/` | Web app (`static/index.html`) |
 | `GET` | `/manifest.webmanifest` | PWA manifest |
 | `GET` | `/sw.js` | Service worker |
-| `GET` | `/api/health` | Server status, whether each model is loaded, and class lists |
-| `POST` | `/api/step1-classify` | Stage 0 and Stage 1 classification with Grad-CAM overlays |
+| `GET` | `/api/health` | Server status, whether each model is loaded, class lists, calibration and recycler count |
+| `POST` | `/api/step1-classify` | Quality check, then Stage 0 and Stage 1 classification with calibrated confidence and Grad-CAM overlays. A rejected photo returns `"rejected": true` with the reasons. |
 | `POST` | `/api/step2-ocr` | Resin-code OCR, fuzzy match and polymer lookup |
+| `GET` | `/api/bundle` | Class names, calibration, quality thresholds and the knowledge base, for on-device use |
+| `GET` | `/api/recyclers` | The CPCB recycler list with approximate coordinates |
+| `POST` | `/api/impact` | Record a list of `scan`, `resin_confirmed` or `dropoff` events |
+| `GET` | `/api/impact/summary` | Totals for the impact dashboard |
 
-Both `POST` endpoints accept either a multipart `file` upload or an `image_data` form field holding a base64 data URL.
+`/api/step1-classify` and `/api/step2-ocr` accept either a multipart `file` upload or an `image_data` form field holding a base64 data URL.
+
+## Privacy
+
+- On-device mode never uploads the photo.
+- The nearest-recycler search runs in the browser; the user's location is not sent to the server.
+- The impact log stores only what was identified and what the user did with it: no photos, locations, IP addresses or device identifiers. It lives in `instance/impact.db` (set `REFORM_IMPACT_DB` to change the path).
+
+## Measuring impact
+
+The dashboard and `GET /api/impact/summary` report:
+
+| Measure | What it shows |
+|---|---|
+| Items identified | Scans, split by material and item |
+| Drop-off rate | Share of identified items the user marked as taken to an authorised recycler |
+| Hazardous items flagged | Batteries, circuit boards and high-BFR plastics caught before disposal |
+| Flame-retardant plastics flagged | Plastics with medium or higher BFR risk |
+| Polymers confirmed by resin code | Plastics whose type was confirmed rather than estimated |
+| Scans on device | Scans that ran offline or without uploading the photo |
+
+Drop-offs are self-reported: the user taps **I dropped it off** next to a recycler.
+
+## Recycler data
+
+[data/recyclers.json](data/recyclers.json) is built from CPCB's *List of Dismantlers/Recyclers as per the authorisation issued by SPCBs/PCCs* (as on 08-06-2023). All 569 entries were extracted, and the per-state counts match the counts printed in the source. Coordinates are approximate: each entry is placed at its PIN code area, district or town centre using OpenStreetMap, and 37 entries could only be placed at the state level. The app shows this precision next to each distance. Check with the recycler before visiting; the list changes as authorisations are granted and expire.
 
 ## Training
 
@@ -152,9 +211,22 @@ The same pipeline is available as a notebook in `notebooks/train_pipeline.ipynb`
 python scripts/train_models.py --stage 1     # or --stage 0, --stage all
 ```
 
+After retraining, regenerate the browser models and the calibration:
+
+```bash
+python scripts/export_tfjs.py      # needs tensorflowjs; see the script for setup
+python scripts/calibrate.py
+```
+
 `notebooks/backbone_comparison.ipynb` compares MobileNetV2, EfficientNetB0 and MobileNetV3Large; the results are in [models/model_comparison.json](models/model_comparison.json). The full data-collection and training procedure is in [docs/TRAINING_WORKFLOW.md](docs/TRAINING_WORKFLOW.md); training history is in [reform_results/training_notes.md](reform_results/training_notes.md).
 
 Do not set `tf.data.Options().deterministic = False` in any training pipeline. `image_dataset_from_directory` pairs images with labels through a parallel map, and non-deterministic ordering mislabels the training data.
+
+## Tests
+
+```bash
+python -m unittest discover tests
+```
 
 ## Repository layout
 
@@ -163,9 +235,13 @@ reform/
 ├── src/
 │   ├── server.py               FastAPI backend and REST API
 │   ├── app.py                  Streamlit app
+│   ├── reform_core.py          Quality checks, calibration, recycler search, impact log
 │   └── gradcam.py              Grad-CAM heatmaps
-├── static/                     Web front end (PWA): index.html, style.css, app.js,
-│                               manifest.webmanifest, sw.js, icons/
+├── static/                     Web front end (PWA)
+│   ├── app.js                  UI, recycler finder, impact dashboard
+│   ├── ondevice.js             In-browser classification (TensorFlow.js)
+│   ├── sw.js                   Service worker: offline caching of the app, models and data
+│   └── models/                 TensorFlow.js versions of both models
 ├── scripts/
 │   ├── train_full.py           Training script for the shipped models
 │   ├── train_dryrun.py         Timing run (writes to models/_dryrun)
@@ -177,23 +253,28 @@ reform/
 │   ├── prep_images.py          Image preparation
 │   ├── crop_yolo.py            Crops objects from YOLO-labelled images
 │   ├── eval_test.py            Test-split evaluation
+│   ├── calibrate.py            Fits confidence calibration (models/calibration.json)
+│   ├── export_tfjs.py          Converts the models to TensorFlow.js
 │   ├── check_env.py            Environment and GPU check
 │   └── start_tunnel.bat/.ps1   Server and Cloudflare tunnel launchers
 ├── data/
 │   ├── stage0/, stage1/        Train, validation and test images
 │   ├── knowledge_base.json     Item and polymer data: BFR risk, hazards, handling, reuse, regulation
 │   ├── nonplastic_routes.json  Recovery routes for metal, PCBs, glass and batteries
+│   ├── recyclers.json          Authorised recyclers (CPCB list) with approximate coordinates
 │   └── dataset_summary.json    Dataset statistics
 ├── models/
 │   ├── stage0_model.keras      Material classifier (9.6 MB)
 │   ├── stage1_model.keras      Plastic item classifier (9.6 MB)
 │   ├── stage0_classes.json, stage1_classes.json
+│   ├── calibration.json        Temperature calibration and its test results
 │   └── model_comparison.json   Backbone comparison
 ├── reform_results/             Test reports, training log and notes
 ├── notebooks/
 │   ├── train_pipeline.ipynb    Notebook version of train_full.py
 │   └── backbone_comparison.ipynb  MobileNetV2 vs EfficientNetB0 vs MobileNetV3Large
 ├── docs/                       Training workflow, deployment and PWA/tunnel guides
+├── tests/                      Unit tests
 ├── server.py, app.py           Entry points (delegate to src/)
 ├── Dockerfile
 ├── requirements.txt            Python dependencies

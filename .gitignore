@@ -8,6 +8,7 @@ models/*
 !models/stage1_model.keras
 !models/stage1_classes.json
 !models/model_comparison.json
+!models/calibration.json
 
 # Python
 __pycache__/
@@ -34,3 +35,6 @@ models_backup/
 CLAUDE.md
 .claude/
 .idea/
+
+# Runtime data (impact log database)
+instance/

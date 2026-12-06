@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ReForm — AI E-Waste Polymer Identification & Reuse System</title>
-  <meta name="description" content="State-of-the-art E-Waste plastic sorting, polymer resin code identification, BFR risk analysis, and reuse intelligence platform.">
+  <meta name="description" content="Identify e-waste from a photo, flag hazards, confirm the plastic from its resin code, and find the nearest authorised recycler. Works offline.">
 
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -46,6 +46,11 @@
         <button class="btn-install-pwa hidden" id="btnInstallPwa" title="Install ReForm App on your home screen or desktop">
           <i class="fa-solid fa-download"></i> <span class="install-text">Install App</span>
         </button>
+        <label class="device-toggle" title="Run the AI on this phone or computer instead of the server. Works offline; photos never leave the device.">
+          <input type="checkbox" id="toggleOnDevice">
+          <span class="device-toggle-track"><span class="device-toggle-thumb"></span></span>
+          <span class="device-toggle-label">On-device</span>
+        </label>
         <div class="system-status" id="systemStatus">
           <span class="status-pulse" id="statusPulse"></span>
           <span class="status-text" id="statusLabel">Models Online</span>
@@ -64,12 +69,12 @@
       <!-- Intro Banner -->
       <section class="hero-card">
         <div class="hero-content">
-          <h2>Intelligent Multi-Stage Polymer Triage</h2>
+          <h2>Identify it, handle it safely, take it to the right place</h2>
           <p>
-            Standard optical cameras cannot distinguish visual polymers (ABS, PC, HIPS look identical).
-            ReForm uses a dual-stage <strong>MobileNetV2 classifier + Grad-CAM explainability</strong> followed by
-            <strong>EasyOCR ISO 11469 resin code scanning</strong> for confirmed recovery guidance under India's
-            <em>E-Waste (Management) Rules 2022</em>.
+            Take a photo of an e-waste item. ReForm identifies the material and item, flags hazards such as
+            batteries and flame-retardant plastics, reads the moulded resin code to confirm the plastic, and lists the
+            nearest recyclers authorised under India's <em>E-Waste (Management) Rules</em>. Identification runs on
+            the phone itself, so it also works without a connection.
           </p>
         </div>
         <div class="hero-stats">
@@ -82,8 +87,8 @@
             <span class="stat-label">Plastic Types</span>
           </div>
           <div class="stat-item">
-            <span class="stat-number">12</span>
-            <span class="stat-label">Resin Codes (ISO)</span>
+            <span class="stat-number" id="heroRecyclerCount">569</span>
+            <span class="stat-label">Authorised recyclers</span>
           </div>
         </div>
       </section>
@@ -164,10 +169,29 @@
             </div>
           </div>
 
+          <!-- Photo rejected by the quality check -->
+          <div class="alert-box alert-quality hidden" id="qualityRejectBox">
+            <i class="fa-solid fa-camera-rotate"></i>
+            <div>
+              <strong>Please retake the photo</strong>
+              <ul id="qualityRejectList" class="styled-list"></ul>
+            </div>
+          </div>
+
           <!-- Step 1 Results Display Container -->
           <div class="results-container hidden" id="step1Results">
             <div class="results-divider">
               <span>AI Analysis Results</span>
+            </div>
+
+            <div class="engine-badge" id="engineBadge"></div>
+
+            <div class="alert-box alert-quality hidden" id="qualityWarnBox">
+              <i class="fa-solid fa-circle-info"></i>
+              <div>
+                <strong>Photo quality</strong>
+                <ul id="qualityWarnList" class="styled-list"></ul>
+              </div>
             </div>
 
             <!-- Material Badge -->
@@ -285,6 +309,23 @@
               </div>
 
               <div class="regulation-footer" id="plasticRegulationNote"></div>
+            </div>
+
+            <!-- Where to take it: authorised recyclers (CPCB list) -->
+            <div class="recycler-panel" id="recyclerPanel">
+              <div class="recycler-header">
+                <h5><i class="fa-solid fa-location-dot"></i> Where to take it</h5>
+                <p class="sub-detail">Authorised e-waste dismantlers and recyclers from the Central Pollution Control Board list. Your location is used only on this device.</p>
+              </div>
+              <div class="recycler-controls">
+                <button class="btn-secondary btn-sm" id="btnNearMe"><i class="fa-solid fa-crosshairs"></i> Near me</button>
+                <select id="recyclerState" class="recycler-select" aria-label="Choose a state">
+                  <option value="">Or choose a state…</option>
+                </select>
+              </div>
+              <p class="recycler-note hidden" id="recyclerMaterialNote"></p>
+              <ol class="recycler-list" id="recyclerList"></ol>
+              <p class="recycler-source" id="recyclerSource"></p>
             </div>
 
           </div>
@@ -411,6 +452,43 @@
         </section>
 
       </div>
+
+      <!-- Impact dashboard -->
+      <section class="card impact-card" id="impactCard">
+        <div class="card-header">
+          <div class="step-badge badge-impact">Impact</div>
+          <div class="card-title-group">
+            <h3>What ReForm has done so far</h3>
+            <p>Counted from scans and drop-offs on this server. No photos, locations or device IDs are stored.</p>
+          </div>
+          <button class="btn-ghost btn-sm" id="btnRefreshImpact" title="Refresh"><i class="fa-solid fa-rotate"></i></button>
+        </div>
+
+        <div class="impact-grid">
+          <div class="impact-stat"><span class="impact-number" id="impScans">0</span><span class="impact-label">Items identified</span></div>
+          <div class="impact-stat"><span class="impact-number" id="impDropoffs">0</span><span class="impact-label">Taken to an authorised recycler</span></div>
+          <div class="impact-stat"><span class="impact-number" id="impRate">0%</span><span class="impact-label">Drop-off rate</span></div>
+          <div class="impact-stat"><span class="impact-number" id="impHazard">0</span><span class="impact-label">Hazardous items flagged</span></div>
+          <div class="impact-stat"><span class="impact-number" id="impBfr">0</span><span class="impact-label">Flame-retardant plastics flagged</span></div>
+          <div class="impact-stat"><span class="impact-number" id="impOcr">0</span><span class="impact-label">Polymers confirmed by resin code</span></div>
+        </div>
+
+        <div class="two-col-info">
+          <div class="info-card">
+            <h5><i class="fa-solid fa-layer-group"></i> Items identified by material</h5>
+            <div class="impact-bars" id="impByMaterial"></div>
+          </div>
+          <div class="info-card">
+            <h5><i class="fa-solid fa-mobile-screen"></i> On this device</h5>
+            <div class="impact-mine">
+              <div><span class="impact-number-sm" id="mineScans">0</span> items identified</div>
+              <div><span class="impact-number-sm" id="mineDropoffs">0</span> taken to a recycler</div>
+              <div><span class="impact-number-sm" id="mineQueued">0</span> waiting to upload</div>
+            </div>
+            <p class="sub-detail" id="impUpdated"></p>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -462,6 +540,10 @@
 
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast"></div>
+
+  <!-- On-device inference (TensorFlow.js); cached by the service worker for offline use -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="/static/ondevice.js"></script>
 
   <!-- Application Script -->
   <script src="/static/app.js"></script>

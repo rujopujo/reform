@@ -33,11 +33,14 @@ from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as mnv2_
 
 try:
     from .gradcam import get_gradcam_heatmap, overlay_heatmap
+    from . import reform_core as core
 except (ImportError, ValueError):
     try:
         from src.gradcam import get_gradcam_heatmap, overlay_heatmap
+        from src import reform_core as core
     except (ImportError, ModuleNotFoundError):
         from gradcam import get_gradcam_heatmap, overlay_heatmap
+        import reform_core as core
 
 # ── Silence TF logs ──────────────────────────────────────────────────────────
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
@@ -126,6 +129,16 @@ def load_knowledge_base():
 
 
 @st.cache_data
+def load_temperatures():
+    return core.load_temperatures()
+
+
+@st.cache_data
+def load_recyclers():
+    return core.load_recyclers()
+
+
+@st.cache_data
 def load_nonplastic_routes():
     with open(NP_ROUTES_PATH, encoding="utf-8") as f:
         return json.load(f)
@@ -157,7 +170,7 @@ def preprocess_image(bgr_img: np.ndarray) -> tuple:
     return tensor, rgb_uint8
 
 
-def run_inference(model, tensor: np.ndarray, class_names: list) -> tuple:
+def run_inference(model, tensor: np.ndarray, class_names: list, temperature: float = 1.0) -> tuple:
     """
     Run model.predict and return (label, confidence, all_probs).
 
@@ -166,7 +179,7 @@ def run_inference(model, tensor: np.ndarray, class_names: list) -> tuple:
         confidence : float in [0, 1]
         probs      : dict {class_name: probability}
     """
-    preds      = model.predict(tensor, verbose=0)[0]
+    preds      = core.apply_temperature(model.predict(tensor, verbose=0)[0], temperature)
     idx        = int(np.argmax(preds))
     label      = class_names[idx]
     confidence = float(preds[idx])
@@ -413,6 +426,46 @@ def confidence_bar(label: str, confidence: float, threshold: float = CONF_THRESH
 # MAIN APP
 # ─────────────────────────────────────────────────────────────────────────────
 
+MATERIAL_NOTES = {
+    "battery": "Batteries: tape the terminals and keep them separate. Tell the recycler it is a battery before you go.",
+    "PCB": "Circuit boards contain precious metals and hazardous solder. Hand them over intact; don't burn or acid-strip them.",
+    "glass_screen": "Screens: keep them intact. Older CRT and some LCD screens contain lead or mercury.",
+    "plastic": "Plastic casings: remove batteries and circuit boards first, then hand over the shell.",
+    "metal": "Metal parts: separate them from plastic and circuit boards where you can.",
+}
+
+
+def show_recycler_finder(material: str):
+    """List authorised recyclers (CPCB list) for a chosen state, optionally filtered by town or district."""
+    data = load_recyclers()
+    recyclers = data.get("recyclers", [])
+    if not recyclers:
+        return
+    st.markdown("### Where to take it")
+    st.caption("Authorised e-waste dismantlers and recyclers from the Central Pollution Control Board list.")
+    if material in MATERIAL_NOTES:
+        st.warning(MATERIAL_NOTES[material])
+    col_state, col_town = st.columns([1, 1])
+    with col_state:
+        state = st.selectbox("State", ["Choose a state…"] + core.recycler_states(recyclers), key="rec_state")
+    with col_town:
+        town = st.text_input("Town or district (optional)", key="rec_town").strip().lower()
+    if state == "Choose a state…":
+        return
+    rows = core.find_recyclers(recyclers, state=state, limit=len(recyclers))
+    if town:
+        rows = [r for r in rows if town in (r["name"] + " " + r["address"]).lower()]
+    if not rows:
+        st.info("No authorised recyclers match. Try another town, or leave the town blank.")
+        return
+    for r in rows[:5]:
+        cap = f" · {round(r['capacity_tpa']):,} tonnes/year capacity" if r.get("capacity_tpa") else ""
+        st.markdown(f"**{r['name']}**  \n{r['address']}  \n_{r['state']}{cap}_ · [Open in Maps]({r['maps_url']})")
+    meta = data.get("meta", {})
+    st.caption(f"Source: [CPCB list]({meta.get('source_url', '')}) as on {meta.get('as_on', '')}. "
+               "Call ahead to confirm they accept your item.")
+
+
 def main():
     # ── Page config ──────────────────────────────────────────────────────────
     st.set_page_config(
@@ -482,13 +535,24 @@ def main():
         )
 
     if uploaded_1 is not None:
+        quality = core.check_image_quality(pil_to_bgr(Image.open(uploaded_1)))
+        if quality["blocking"]:
+            st.error("**Please retake the photo.**  \n" + "  \n".join(i["message"] for i in quality["issues"]))
+            st.session_state.s0_result    = None
+            st.session_state.s1_result    = None
+            st.session_state.plastic_type = None
+            uploaded_1 = None
+        elif quality["issues"]:
+            st.info("**Photo quality:** " + " ".join(i["message"] for i in quality["issues"]))
+
+    if uploaded_1 is not None:
         pil_img = Image.open(uploaded_1)
         bgr_img = pil_to_bgr(pil_img)
         tensor, rgb_uint8 = preprocess_image(bgr_img)
 
         # ── Stage 0: material classification ─────────────────────────────────
         with st.spinner("Analysing material…"):
-            s0_label, s0_conf, s0_probs = run_inference(s0_model, tensor, s0_classes)
+            s0_label, s0_conf, s0_probs = run_inference(s0_model, tensor, s0_classes, load_temperatures()[0])
 
         col_img, col_result = st.columns([1, 1])
 
@@ -544,7 +608,7 @@ def main():
                     else:
                         with st.spinner("Classifying item…"):
                             s1_label, s1_conf, s1_probs = run_inference(
-                                s1_model, tensor, s1_classes
+                                s1_model, tensor, s1_classes, load_temperatures()[1]
                             )
 
                         st.markdown("**Stage 1 — Item classification**")
@@ -595,6 +659,9 @@ def main():
                             kb,
                             ocr_source="stage1_guess",
                         )
+
+    if st.session_state.get("s0_result") is not None:
+        show_recycler_finder(st.session_state.s0_result[0])
 
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 2 — Resin code OCR

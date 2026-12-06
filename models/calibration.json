@@ -1,0 +1,22 @@
+{
+  "stage0": {
+    "temperature": 1.55,
+    "test_accuracy": 0.9388,
+    "test_ece_before": 0.0292,
+    "test_ece_after": 0.0134,
+    "test_nll_before": 0.1987,
+    "test_nll_after": 0.1739,
+    "share_above_70pct_after": 0.9291,
+    "accuracy_above_70pct_after": 0.9646
+  },
+  "stage1": {
+    "temperature": 1.8,
+    "test_accuracy": 0.953,
+    "test_ece_before": 0.0264,
+    "test_ece_after": 0.0104,
+    "test_nll_before": 0.1739,
+    "test_nll_after": 0.139,
+    "share_above_70pct_after": 0.9443,
+    "accuracy_above_70pct_after": 0.9742
+  }
+}

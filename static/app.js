@@ -15,6 +15,10 @@ document.addEventListener("DOMContentLoaded", () => {
     step1Data: null,
     step2Data: null,
     activeView1: "overlay", // "overlay" or "original"
+    serverOk: false,
+    forceDevice: localStorage.getItem("reform.forceDevice") === "1",
+    recyclers: null,        // { meta, recyclers }
+    userLocation: null,     // { lat, lon } — kept in memory only
   };
 
   // ── DOM References ───────────────────────────────────────────────────────
@@ -97,6 +101,23 @@ document.addEventListener("DOMContentLoaded", () => {
   const rawOcrTags = document.getElementById("rawOcrTags");
   const polymerPropertiesText = document.getElementById("polymerPropertiesText");
 
+  // Quality, engine, recyclers, impact
+  const toggleOnDevice = document.getElementById("toggleOnDevice");
+  const engineBadge = document.getElementById("engineBadge");
+  const qualityRejectBox = document.getElementById("qualityRejectBox");
+  const qualityRejectList = document.getElementById("qualityRejectList");
+  const qualityWarnBox = document.getElementById("qualityWarnBox");
+  const qualityWarnList = document.getElementById("qualityWarnList");
+  const explainCaption = document.querySelector(".explain-caption");
+  const btnNearMe = document.getElementById("btnNearMe");
+  const recyclerState = document.getElementById("recyclerState");
+  const recyclerList = document.getElementById("recyclerList");
+  const recyclerSource = document.getElementById("recyclerSource");
+  const recyclerMaterialNote = document.getElementById("recyclerMaterialNote");
+
+  const escapeHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   // ── Toast Utility ────────────────────────────────────────────────────────
   function showToast(msg, duration = 3500) {
     toast.textContent = msg;
@@ -121,23 +142,49 @@ document.addEventListener("DOMContentLoaded", () => {
   async function checkHealth() {
     try {
       const res = await fetch("/api/health");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.stage0_loaded && data.stage1_loaded) {
-          statusLabel.textContent = "Models Active";
-        } else if (data.stage0_loaded) {
-          statusLabel.textContent = "Stage 0 Active";
-        } else {
-          statusLabel.textContent = "Models Missing";
-          statusLabel.style.color = "#f87171";
-        }
-      }
+      const data = res.ok ? await res.json() : null;
+      state.serverOk = !!(data && data.stage0_loaded && data.stage1_loaded);
     } catch {
-      statusLabel.textContent = "Server Offline";
-      statusLabel.style.color = "#f87171";
+      state.serverOk = false;
     }
+    updateStatus();
   }
+
+  function useDevice() {
+    return state.forceDevice || !navigator.onLine || !state.serverOk;
+  }
+
+  function updateStatus() {
+    const deviceReady = window.ReformOnDevice && ReformOnDevice.isReady();
+    let label, offline = false;
+    if (useDevice()) {
+      label = deviceReady ? "On-device AI ready" : "Loading on-device AI…";
+      offline = !navigator.onLine;
+    } else {
+      label = "Server AI online";
+    }
+    statusLabel.textContent = label;
+    statusLabel.style.color = "";
+    statusPulse?.classList.toggle("offline", offline);
+  }
+
+  if (toggleOnDevice) {
+    toggleOnDevice.checked = state.forceDevice;
+    toggleOnDevice.addEventListener("change", () => {
+      state.forceDevice = toggleOnDevice.checked;
+      localStorage.setItem("reform.forceDevice", state.forceDevice ? "1" : "0");
+      updateStatus();
+      showToast(state.forceDevice
+        ? "On-device mode: photos are analysed on this device and never uploaded."
+        : "Server mode: adds Grad-CAM heatmaps.");
+    });
+  }
+
   checkHealth();
+  // Download the on-device models in the background so they are ready (and cached) before they're needed.
+  if (window.ReformOnDevice) {
+    ReformOnDevice.init().then(updateStatus).catch((err) => console.warn("[On-device] not available:", err));
+  }
 
   // ── Tab Switching ────────────────────────────────────────────────────────
   document.querySelectorAll(".step-card").forEach((card) => {
@@ -295,37 +342,59 @@ document.addEventListener("DOMContentLoaded", () => {
     const ctx = canvas1.getContext("2d");
     ctx.drawImage(video1, 0, 0, canvas1.width, canvas1.height);
     const dataUrl = canvas1.toDataURL("image/jpeg", 0.92);
-    runStep1Analysis({ image_data: dataUrl });
+    runStep1Analysis({ image_data: dataUrl, source: canvas1 });
   });
 
   btnAnalyzeUpload1.addEventListener("click", () => {
     if (!state.file1) return;
-    runStep1Analysis({ file: state.file1 });
+    runStep1Analysis({ file: state.file1, source: previewImg1 });
   });
 
+  async function classifyOnDevice(source) {
+    if (!window.ReformOnDevice) throw new Error("On-device AI is not available in this browser.");
+    return ReformOnDevice.classify(source);
+  }
+
+  async function classifyOnServer(payload) {
+    const formData = new FormData();
+    if (payload.file) formData.append("file", payload.file);
+    else if (payload.image_data) formData.append("image_data", payload.image_data);
+    let res;
+    try {
+      res = await fetch("/api/step1-classify", { method: "POST", body: formData });
+    } catch (err) {
+      // Network failure (server down, no connection). Without a service worker this is a TypeError, not a 503.
+      throw Object.assign(new Error("offline"), { offline: true });
+    }
+    if (res.status === 503) throw Object.assign(new Error("offline"), { offline: true });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Server error");
+    }
+    return res.json();
+  }
+
   async function runStep1Analysis(payload) {
-    showLoading("Classifying E-Waste Item", "Evaluating Stage 0 materials and Stage 1 plastic components…");
+    const onDevice = useDevice();
+    showLoading("Identifying the item",
+      onDevice ? "Running on this device. The photo is not uploaded." : "Checking material and item type…");
     scannerLaser1.classList.add("scanning");
 
-    const formData = new FormData();
-    if (payload.file) {
-      formData.append("file", payload.file);
-    } else if (payload.image_data) {
-      formData.append("image_data", payload.image_data);
-    }
-
     try {
-      const res = await fetch("/api/step1-classify", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail || "Server error");
+      let data;
+      if (onDevice) {
+        data = await classifyOnDevice(payload.source);
+      } else {
+        try {
+          data = await classifyOnServer(payload);
+        } catch (err) {
+          if (!err.offline) throw err;
+          // Server unreachable: fall back to the on-device models.
+          state.serverOk = false;
+          updateStatus();
+          data = await classifyOnDevice(payload.source);
+        }
       }
-
-      const data = await res.json();
       state.step1Data = data;
       renderStep1Results(data);
     } catch (err) {
@@ -336,8 +405,28 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function renderQuality(data) {
+    const issues = (data.quality && data.quality.issues) || [];
+    if (data.rejected) {
+      qualityRejectList.innerHTML = issues.map((i) => `<li>${escapeHtml(i.message)}</li>`).join("");
+      qualityRejectBox.classList.remove("hidden");
+      step1Results.classList.add("hidden");
+      qualityRejectBox.scrollIntoView({ behavior: "smooth", block: "center" });
+      return false;
+    }
+    qualityRejectBox.classList.add("hidden");
+    qualityWarnList.innerHTML = issues.map((i) => `<li>${escapeHtml(i.message)}</li>`).join("");
+    qualityWarnBox.classList.toggle("hidden", issues.length === 0);
+    return true;
+  }
+
   function renderStep1Results(data) {
+    if (!renderQuality(data)) return;
     step1Results.classList.remove("hidden");
+
+    engineBadge.innerHTML = data.engine === "device"
+      ? '<i class="fa-solid fa-mobile-screen"></i> Analysed on this device · photo not uploaded'
+      : '<i class="fa-solid fa-server"></i> Analysed on the ReForm server';
 
     // Stage 0 Display
     const s0 = data.stage0;
@@ -352,7 +441,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Check if below threshold
     if (data.below_threshold) {
-      showToast(`Low confidence (${s0Pct}% < 70%). Better lighting recommended.`);
+      showToast(`Not sure (${s0Pct}% < 70%). Retake the photo with the item filling the frame.`);
     }
 
     // Material routing
@@ -364,22 +453,36 @@ document.addEventListener("DOMContentLoaded", () => {
       nonplasticPanel.classList.add("hidden");
       plasticPanel.classList.remove("hidden");
       renderPlasticDetails(data.stage1);
-
-      // Smooth scroll to Step 2 to encourage resin code scanning
-      setTimeout(() => {
-        document.getElementById("step2Card").scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 700);
     }
+
+    renderRecyclers();
+    Impact.record(scanEvent(data));
+  }
+
+  function scanEvent(data) {
+    const material = data.stage0.label;
+    const s1 = data.stage1;
+    const bfr = s1 ? (s1.bfr_risk || "").toLowerCase() : null;
+    return {
+      event: "scan",
+      material,
+      item: s1 ? s1.effective_item : null,
+      hazardous: ["battery", "PCB"].includes(material) || bfr === "high" || bfr === "very high",
+      bfr_risk: bfr,
+      on_device: data.engine === "device",
+    };
   }
 
   function updateGradcamView() {
     if (!state.step1Data) return;
-    if (state.activeView1 === "overlay") {
-      // Use Stage 1 overlay if plastic and present, else Stage 0
-      const overlay = state.step1Data.stage1?.gradcam_overlay || state.step1Data.stage0.gradcam_overlay;
+    const overlay = state.step1Data.stage1?.gradcam_overlay || state.step1Data.stage0.gradcam_overlay;
+    if (state.activeView1 === "overlay" && overlay) {
       gradcamImg1.src = overlay;
+      explainCaption.textContent = "The heatmap shows which parts of the photo the model relied on.";
     } else {
       gradcamImg1.src = state.step1Data.original_preview;
+      explainCaption.textContent = overlay ? "Original photo."
+        : "Heatmaps are generated by the server; on-device results show the original photo.";
     }
   }
 
@@ -461,6 +564,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   async function runStep2Ocr(payload) {
+    if (!navigator.onLine || state.forceDevice) {
+      showToast(state.forceDevice
+        ? "Resin-code reading runs on the server. Turn off On-device mode to use it."
+        : "Resin-code reading needs a connection. The item result above works offline.");
+      return;
+    }
     showLoading("Reading Resin Code", "Enhancing contrast with CLAHE and running EasyOCR…");
     scannerLaser2.classList.add("scanning");
 
@@ -507,6 +616,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Update Step 1 Estimated Polymer badge if visible
       estimatedPolymerCode.textContent = `${data.matched_code} (OCR Confirmed)`;
+      Impact.record({
+        event: "resin_confirmed",
+        material: state.step1Data?.stage0?.label || "plastic",
+        item: state.step1Data?.stage1?.effective_item || null,
+        polymer: data.matched_code.replace(/[<>]/g, ""),
+        confirmed_by_ocr: true,
+      });
     } else {
       ocrResinCode.textContent = "No Code Matched";
       ocrConfidenceScore.textContent = `Best guess: "${data.raw_text_matched || 'none'}" (${data.fuzzy_score}%) — Try closer/sharper shot`;
@@ -544,6 +660,236 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  // ── Where to take it: authorised recyclers ──────────────────────────────
+  const MATERIAL_NOTES = {
+    battery: "Batteries: tape the terminals and keep them separate. Tell the recycler it is a battery before you go.",
+    PCB: "Circuit boards contain precious metals and hazardous solder. Hand them over intact; don't burn or acid-strip them.",
+    glass_screen: "Screens: keep them intact. Older CRT and some LCD screens contain lead or mercury.",
+    plastic: "Plastic casings: remove batteries and circuit boards first, then hand over the shell.",
+    metal: "Metal parts: separate them from plastic and circuit boards where you can.",
+  };
+
+  async function loadRecyclers() {
+    if (state.recyclers) return state.recyclers;
+    try {
+      const res = await fetch("/api/recyclers");
+      if (!res.ok) throw new Error(res.status);
+      state.recyclers = await res.json();
+      localStorage.setItem("reform.recyclers.v1", JSON.stringify(state.recyclers));
+    } catch {
+      const cached = localStorage.getItem("reform.recyclers.v1");
+      state.recyclers = cached ? JSON.parse(cached) : { meta: {}, recyclers: [] };
+    }
+    const states = [...new Set(state.recyclers.recyclers.map((r) => r.state).filter(Boolean))].sort();
+    recyclerState.innerHTML = '<option value="">Or choose a state…</option>' +
+      states.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+    const saved = localStorage.getItem("reform.state");
+    if (saved && states.includes(saved)) recyclerState.value = saved;
+    const heroCount = document.getElementById("heroRecyclerCount");
+    if (heroCount && state.recyclers.recyclers.length) heroCount.textContent = state.recyclers.recyclers.length;
+    const m = state.recyclers.meta || {};
+    recyclerSource.innerHTML = m.source
+      ? `Source: <a href="${escapeHtml(m.source_url)}" target="_blank" rel="noopener">CPCB list</a> as on ${escapeHtml(m.as_on)}. `
+        + "Map pins are approximate (PIN code or district). Call ahead to confirm they accept your item."
+      : "";
+    return state.recyclers;
+  }
+
+  function haversineKm(a, b) {
+    const R = 6371, rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function mapsUrl(r) {
+    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(`${r.name}, ${r.address}, ${r.state}`);
+  }
+
+  async function renderRecyclers() {
+    const data = await loadRecyclers();
+    const material = state.step1Data?.stage0?.label;
+    const note = MATERIAL_NOTES[material];
+    recyclerMaterialNote.textContent = note || "";
+    recyclerMaterialNote.classList.toggle("hidden", !note);
+
+    let rows = data.recyclers;
+    let mode;
+    if (state.userLocation) {
+      rows = rows.filter((r) => r.lat != null)
+        .map((r) => ({ ...r, distance: haversineKm(state.userLocation, r) }))
+        // Entries we could only place at the state centre go last: their distance means little.
+        .map((r) => ({ ...r, rank: r.location_precision === "state" ? 1e6 + r.distance : r.distance }))
+        // Pins are PIN-code or town-level, so treat distances within 2 km as a tie and prefer larger facilities.
+        .sort((a, b) => (Math.round(a.rank / 2) - Math.round(b.rank / 2)) || ((b.capacity_tpa || 0) - (a.capacity_tpa || 0)));
+      mode = "near";
+    } else if (recyclerState.value) {
+      rows = rows.filter((r) => r.state === recyclerState.value)
+        .sort((a, b) => (b.capacity_tpa || 0) - (a.capacity_tpa || 0));
+      mode = "state";
+    } else {
+      recyclerList.innerHTML = '<li class="recycler-empty">Tap <strong>Near me</strong> or choose your state to see authorised recyclers.</li>';
+      return;
+    }
+    rows = rows.slice(0, 5);
+    if (!rows.length) {
+      recyclerList.innerHTML = '<li class="recycler-empty">No authorised recyclers listed for this state. Try the nearest neighbouring state.</li>';
+      return;
+    }
+    recyclerList.innerHTML = rows.map((r) => {
+      const meta = [];
+      if (mode === "near") meta.push(distanceLabel(r));
+      if (r.capacity_tpa) meta.push(`${Math.round(r.capacity_tpa).toLocaleString("en-IN")} tonnes/year capacity`);
+      meta.push(escapeHtml(r.state));
+      return `<li class="recycler-item">
+        <div class="recycler-main">
+          <strong>${escapeHtml(r.name)}</strong>
+          <span class="recycler-address">${escapeHtml(r.address)}${r.pincode && !String(r.address).includes(r.pincode) ? " " + escapeHtml(r.pincode) : ""}</span>
+          <span class="recycler-meta">${meta.join(" · ")}</span>
+        </div>
+        <div class="recycler-actions">
+          <a class="btn-secondary btn-sm" href="${mapsUrl(r)}" target="_blank" rel="noopener"><i class="fa-solid fa-map"></i> Map</a>
+          <button class="btn-primary btn-sm btn-dropoff" data-id="${r.id}"><i class="fa-solid fa-check"></i> I dropped it off</button>
+        </div>
+      </li>`;
+    }).join("");
+  }
+
+  function distanceLabel(r) {
+    if (r.location_precision === "state") {
+      return '<span class="recycler-distance">Distance unknown</span> (only the state is known)';
+    }
+    const km = r.distance < 10 ? r.distance.toFixed(1) : Math.round(r.distance);
+    const where = r.location_precision === "pincode" ? "PIN code area" : "town centre";
+    return `<span class="recycler-distance">≈ ${km} km</span> to ${where}`;
+  }
+
+  btnNearMe?.addEventListener("click", () => {
+    if (!navigator.geolocation) { showToast("Location isn't available in this browser. Choose your state instead."); return; }
+    btnNearMe.disabled = true;
+    navigator.geolocation.getCurrentPosition((pos) => {
+      state.userLocation = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      recyclerState.value = "";
+      btnNearMe.disabled = false;
+      renderRecyclers();
+    }, () => {
+      btnNearMe.disabled = false;
+      showToast("Couldn't get your location. Choose your state instead.");
+    }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+  });
+
+  recyclerState?.addEventListener("change", () => {
+    state.userLocation = null;
+    localStorage.setItem("reform.state", recyclerState.value);
+    renderRecyclers();
+  });
+
+  recyclerList?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".btn-dropoff");
+    if (!btn || btn.disabled) return;
+    const d = state.step1Data;
+    Impact.record({
+      event: "dropoff",
+      material: d?.stage0?.label || null,
+      item: d?.stage1?.effective_item || null,
+      hazardous: d ? scanEvent(d).hazardous : false,
+    });
+    recyclerList.querySelectorAll(".btn-dropoff").forEach((b) => { b.disabled = true; });
+    btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Recorded';
+    showToast("Thanks — drop-off recorded.");
+  });
+
+  // ── Impact log ───────────────────────────────────────────────────────────
+  // Events are queued on the device and uploaded when online, so offline scans still count.
+  const Impact = (() => {
+    const QUEUE = "reform.impactQueue";
+    const MINE = "reform.myImpact";
+    const SUMMARY = "reform.impactSummary";
+    const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+    const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+    let flushing = false;
+
+    function record(evt) {
+      const queue = read(QUEUE, []);
+      queue.push(evt);
+      write(QUEUE, queue.slice(-500));
+      const mine = read(MINE, { scans: 0, dropoffs: 0 });
+      if (evt.event === "scan") mine.scans++;
+      if (evt.event === "dropoff") mine.dropoffs++;
+      write(MINE, mine);
+      renderMine();
+      flush();
+    }
+
+    async function flush() {
+      const queue = read(QUEUE, []);
+      if (flushing || !queue.length || !navigator.onLine) return;
+      flushing = true;
+      try {
+        const res = await fetch("/api/impact", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(queue),
+        });
+        if (res.ok) {
+          write(QUEUE, read(QUEUE, []).slice(queue.length));
+          if (!state.serverOk) checkHealth();
+          await refresh();
+        }
+      } catch { /* stay queued */ } finally {
+        flushing = false;
+        renderMine();
+      }
+    }
+
+    function renderMine() {
+      const mine = read(MINE, { scans: 0, dropoffs: 0 });
+      document.getElementById("mineScans").textContent = mine.scans;
+      document.getElementById("mineDropoffs").textContent = mine.dropoffs;
+      document.getElementById("mineQueued").textContent = read(QUEUE, []).length;
+    }
+
+    function render(s, cachedAt) {
+      const set = (id, v) => { document.getElementById(id).textContent = v; };
+      set("impScans", s.scans.toLocaleString("en-IN"));
+      set("impDropoffs", s.dropoffs.toLocaleString("en-IN"));
+      set("impRate", `${Math.round(s.dropoff_rate * 100)}%`);
+      set("impHazard", s.hazardous_flagged.toLocaleString("en-IN"));
+      set("impBfr", s.bfr_plastics_flagged.toLocaleString("en-IN"));
+      set("impOcr", s.polymers_confirmed_by_ocr.toLocaleString("en-IN"));
+      const entries = Object.entries(s.by_material || {});
+      const max = Math.max(1, ...entries.map(([, v]) => v));
+      document.getElementById("impByMaterial").innerHTML = entries.length
+        ? entries.map(([k, v]) => `<div class="impact-bar-row">
+            <span class="impact-bar-label">${escapeHtml(String(k).replace("_", " "))}</span>
+            <span class="impact-bar"><span style="width:${(v / max) * 100}%"></span></span>
+            <span class="impact-bar-value">${v}</span></div>`).join("")
+        : '<p class="sub-detail">No scans yet.</p>';
+      set("impUpdated", cachedAt ? `Offline — showing figures from ${new Date(cachedAt).toLocaleString()}.` : "");
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch("/api/impact/summary");
+        if (!res.ok) throw new Error(res.status);
+        const s = await res.json();
+        write(SUMMARY, { at: Date.now(), s });
+        render(s);
+      } catch {
+        const c = read(SUMMARY, null);
+        if (c) render(c.s, c.at);
+      }
+    }
+
+    return { record, flush, refresh, renderMine };
+  })();
+
+  document.getElementById("btnRefreshImpact")?.addEventListener("click", () => Impact.refresh());
+  Impact.renderMine();
+  Impact.refresh();
+  Impact.flush();
+  // Retry queued uploads periodically: the server can come back without the browser firing an "online" event.
+  setInterval(() => Impact.flush(), 30000);
+  loadRecyclers();
+
   // ── Progressive Web App (PWA) Controller ────────────────────────────────
   let deferredPrompt = null;
 
@@ -577,12 +923,11 @@ document.addEventListener("DOMContentLoaded", () => {
   // Online / Offline Connectivity Monitor
   function updateNetworkStatus() {
     if (navigator.onLine) {
-      if (statusPulse) statusPulse.classList.remove("offline");
-      if (statusLabel) statusLabel.textContent = "Models Online";
+      checkHealth();
+      Impact.flush();
     } else {
-      if (statusPulse) statusPulse.classList.add("offline");
-      if (statusLabel) statusLabel.textContent = "Offline Mode";
-      showToast("Network offline. UI shell active, inference paused.");
+      updateStatus();
+      showToast("You're offline. Identification and the recycler list still work on this device.");
     }
   }
 

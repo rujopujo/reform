@@ -9,6 +9,12 @@ data/dataset_summary.json
 notebooks/
 scripts/
 docs/
+tests/
+reform_results/
+models_backup/
+
+# Runtime data (impact log)
+instance/
 
 # Git & IDE
 .git/
@@ -29,3 +35,4 @@ models/*
 !models/stage0_classes.json
 !models/stage1_model.keras
 !models/stage1_classes.json
+!models/calibration.json

@@ -9,6 +9,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import threading
 from typing import Optional
 
 # Ensure headless matplotlib before any other imports
@@ -29,17 +30,21 @@ import tensorflow as tf
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as mnv2_preprocess
 
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 try:
     from .gradcam import get_gradcam_heatmap, overlay_heatmap
+    from . import reform_core as core
 except (ImportError, ValueError):
     try:
         from src.gradcam import get_gradcam_heatmap, overlay_heatmap
+        from src import reform_core as core
     except (ImportError, ModuleNotFoundError):
         from gradcam import get_gradcam_heatmap, overlay_heatmap
+        import reform_core as core
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIGURATION
@@ -95,11 +100,21 @@ stage1_classes = []
 ocr_reader = None
 kb_data = {}
 np_routes_data = {}
+temperatures = {0: 1.0, 1: 1.0}
+recyclers_data = {"meta": {}, "recyclers": []}
+impact_log = None
+inference_lock = threading.Lock()
+
+IMPACT_DB_PATH = Path(os.environ.get("REFORM_IMPACT_DB", PROJECT_ROOT / "instance" / "impact.db"))
 
 
 def init_resources():
     global stage0_model, stage0_classes, stage1_model, stage1_classes
-    global kb_data, np_routes_data
+    global kb_data, np_routes_data, temperatures, recyclers_data, impact_log
+
+    temperatures = core.load_temperatures()
+    recyclers_data = core.load_recyclers()
+    impact_log = core.ImpactLog(IMPACT_DB_PATH)
 
     # Load Knowledge Base
     if KB_PATH.exists():
@@ -176,8 +191,11 @@ def preprocess_image(bgr_img: np.ndarray) -> tuple:
     return tensor, rgb_uint8
 
 
-def run_inference(model, tensor: np.ndarray, class_names: list) -> tuple:
-    preds = model.predict(tensor, verbose=0)[0]
+def run_inference(model, tensor: np.ndarray, class_names: list, temperature: float = 1.0) -> tuple:
+    """Predict and return calibrated (temperature-scaled) probabilities."""
+    with inference_lock:
+        raw = model.predict(tensor, verbose=0)[0]
+    preds = core.apply_temperature(raw, temperature)
     idx = int(np.argmax(preds))
     label = class_names[idx]
     confidence = float(preds[idx])
@@ -331,12 +349,65 @@ def health_check():
         "stage1_loaded": stage1_model is not None,
         "stage0_classes": stage0_classes,
         "stage1_classes": stage1_classes,
-        "resin_codes_count": len(RESIN_CODES)
+        "resin_codes_count": len(RESIN_CODES),
+        "calibrated": temperatures != {0: 1.0, 1: 1.0},
+        "recyclers": len(recyclers_data.get("recyclers", [])),
     }
 
 
+@app.get("/api/bundle")
+def offline_bundle():
+    """Everything the browser needs to classify and give advice without the server."""
+    return {
+        "stage0_classes": stage0_classes,
+        "stage1_classes": stage1_classes,
+        "temperatures": {"stage0": temperatures[0], "stage1": temperatures[1]},
+        "threshold": CONF_THRESHOLD,
+        "plastic_class": PLASTIC_CLASS,
+        "knowledge_base": kb_data,
+        "nonplastic_routes": np_routes_data,
+        "quality_thresholds": {
+            "min_side_px": core.MIN_SIDE_PX, "min_contrast_std": core.MIN_CONTRAST_STD,
+            "dark_mean": core.DARK_MEAN, "dark_std": core.DARK_STD,
+            "bright_mean": core.BRIGHT_MEAN, "blur_laplacian_var": core.BLUR_LAPLACIAN_VAR,
+        },
+    }
+
+
+@app.get("/api/recyclers")
+def list_recyclers():
+    """The full CPCB list. Nearest-recycler search runs in the browser, so the user's location never leaves the device."""
+    return recyclers_data
+
+
+class ImpactEvent(BaseModel):
+    event: str = Field(pattern="^(scan|dropoff|resin_confirmed)$")
+    material: Optional[str] = Field(default=None, max_length=40)
+    item: Optional[str] = Field(default=None, max_length=40)
+    hazardous: bool = False
+    bfr_risk: Optional[str] = Field(default=None, max_length=20)
+    polymer: Optional[str] = Field(default=None, max_length=20)
+    confirmed_by_ocr: bool = False
+    on_device: bool = False
+
+
+@app.post("/api/impact")
+def record_impact(events: list[ImpactEvent]):
+    """Record scan / drop-off events. Accepts a list so the app can upload events queued while offline."""
+    if len(events) > 500:
+        raise HTTPException(status_code=413, detail="Too many events in one request.")
+    for e in events:
+        impact_log.record(**e.model_dump())
+    return {"recorded": len(events)}
+
+
+@app.get("/api/impact/summary")
+def impact_summary():
+    return impact_log.summary()
+
+
 @app.post("/api/step1-classify")
-async def step1_classify(
+def step1_classify(
     file: Optional[UploadFile] = File(None),
     image_data: Optional[str] = Form(None)
 ):
@@ -352,7 +423,7 @@ async def step1_classify(
 
     try:
         if file is not None:
-            content = await file.read()
+            content = file.file.read()
             bgr_img = decode_image_bytes(content)
         elif image_data:
             bgr_img = parse_data_url(image_data)
@@ -361,11 +432,15 @@ async def step1_classify(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid image format: {str(e)}")
 
+    quality = core.check_image_quality(bgr_img)
+    if quality["blocking"]:
+        return {"rejected": True, "quality": quality}
+
     tensor, rgb_uint8 = preprocess_image(bgr_img)
     original_b64 = img_to_base64_data_url(rgb_uint8, is_rgb=True)
 
     # 1. Run Stage 0 (Material)
-    s0_label, s0_conf, s0_probs, s0_idx = run_inference(stage0_model, tensor, stage0_classes)
+    s0_label, s0_conf, s0_probs, s0_idx = run_inference(stage0_model, tensor, stage0_classes, temperatures[0])
     s0_overlay = make_gradcam_overlay(stage0_model, tensor, rgb_uint8, s0_idx)
     s0_overlay_b64 = img_to_base64_data_url(s0_overlay, is_rgb=True)
 
@@ -373,6 +448,10 @@ async def step1_classify(
     below_threshold = (s0_conf < CONF_THRESHOLD)
 
     response = {
+        "rejected": False,
+        "quality": quality,
+        "calibrated": True,
+        "engine": "server",
         "is_plastic": is_plastic,
         "below_threshold": below_threshold,
         "threshold": CONF_THRESHOLD,
@@ -403,7 +482,7 @@ async def step1_classify(
 
     # If Plastic: run Stage 1 (Item Classifier)
     if stage1_model is not None and not below_threshold:
-        s1_label, s1_conf, s1_probs, s1_idx = run_inference(stage1_model, tensor, stage1_classes)
+        s1_label, s1_conf, s1_probs, s1_idx = run_inference(stage1_model, tensor, stage1_classes, temperatures[1])
         s1_overlay = make_gradcam_overlay(stage1_model, tensor, rgb_uint8, s1_idx)
         s1_overlay_b64 = img_to_base64_data_url(s1_overlay, is_rgb=True)
 
@@ -434,7 +513,7 @@ async def step1_classify(
 
 
 @app.post("/api/step2-ocr")
-async def step2_ocr(
+def step2_ocr(
     file: Optional[UploadFile] = File(None),
     image_data: Optional[str] = Form(None)
 ):
@@ -445,7 +524,7 @@ async def step2_ocr(
     """
     try:
         if file is not None:
-            content = await file.read()
+            content = file.file.read()
             bgr_img = decode_image_bytes(content)
         elif image_data:
             bgr_img = parse_data_url(image_data)
