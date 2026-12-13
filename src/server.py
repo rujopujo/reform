@@ -36,14 +36,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 try:
-    from .gradcam import get_gradcam_heatmap, overlay_heatmap
+    from .gradcam import find_last_conv_layer, get_gradcam_heatmap, overlay_heatmap
     from . import reform_core as core
 except (ImportError, ValueError):
     try:
-        from src.gradcam import get_gradcam_heatmap, overlay_heatmap
+        from src.gradcam import find_last_conv_layer, get_gradcam_heatmap, overlay_heatmap
         from src import reform_core as core
     except (ImportError, ModuleNotFoundError):
-        from gradcam import get_gradcam_heatmap, overlay_heatmap
+        from gradcam import find_last_conv_layer, get_gradcam_heatmap, overlay_heatmap
         import reform_core as core
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -72,8 +72,6 @@ RESIN_CODES = [
     ">PP<", ">PVC<", ">PE<", ">HDPE<", ">LDPE<",
     ">PET<", ">ABS+PC<"
 ]
-
-LAST_CONV_LAYER = "out_relu"
 
 # ── Cross-Platform Keras 2.15 Model Store Compatibility Patch ─────────────────
 try:
@@ -205,7 +203,7 @@ def run_inference(model, tensor: np.ndarray, class_names: list, temperature: flo
 
 def make_gradcam_overlay(model, tensor, rgb_uint8, class_idx):
     try:
-        heatmap = get_gradcam_heatmap(model, tensor, class_idx, LAST_CONV_LAYER)
+        heatmap = get_gradcam_heatmap(model, tensor, class_idx, find_last_conv_layer(model))
         return overlay_heatmap(rgb_uint8, heatmap, alpha=0.4)
     except Exception as e:
         print(f"[WARN] Grad-CAM error: {e}")

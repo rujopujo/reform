@@ -1,13 +1,25 @@
 {
-  "dry_run": false,
-  "tensorflow": "2.15.0",
-  "gpu": [],
-  "mixed_precision": false,
-  "batch_size": 32,
+  "backbone": "EfficientNetV2-B0",
+  "script": "scripts/train_effnet.py",
+  "tensorflow": "2.15.0 (Docker tensorflow/tensorflow:2.15.0-gpu)",
+  "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU",
+  "mixed_precision": true,
+  "config": {
+    "backbone": "b0",
+    "batch": 48,
+    "head_epochs": 3,
+    "epochs": 30,
+    "lr": 0.0002,
+    "wd": 1e-05,
+    "dropout": 0.3,
+    "smoothing": 0.1,
+    "patience": 8
+  },
   "stages": {
     "0": {
-      "test_accuracy": 0.9387886597938144,
-      "val_accuracy": 0.9403770565986633,
+      "test_accuracy": 0.967139175257732,
+      "test_accuracy_flip_tta": 0.9690721649484536,
+      "val_accuracy": 0.966242875931609,
       "classes": [
         "PCB",
         "battery",
@@ -17,13 +29,13 @@
         "unknown"
       ],
       "n_train": 8941,
-      "n_val": 2281,
-      "n_test": 1552,
-      "minutes": 17.5
+      "epochs_run": 13,
+      "minutes": 8.4
     },
     "1": {
-      "test_accuracy": 0.9556135770234987,
-      "val_accuracy": 0.9574241638183594,
+      "test_accuracy": 0.9860748476936466,
+      "test_accuracy_flip_tta": 0.9860748476936466,
+      "val_accuracy": 0.9749866950505588,
       "classes": [
         "keyboard",
         "mouse",
@@ -34,9 +46,8 @@
         "unknown"
       ],
       "n_train": 7065,
-      "n_val": 1879,
-      "n_test": 1149,
-      "minutes": 14.3
+      "epochs_run": 30,
+      "minutes": 12.7
     }
   }
 }

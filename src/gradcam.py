@@ -30,9 +30,23 @@ import matplotlib.cm as cm
 LAST_CONV_LAYER = {
     "mobilenetv2":    "out_relu",
     "efficientnetb0": "top_activation",
+    "efficientnetv2": "top_activation",
     # MobileNetV3Large: update this after running model.summary()
     "mobilenetv3":    "multiply_19",
 }
+
+
+def find_last_conv_layer(model: keras.Model) -> str:
+    """Name of the layer to explain: the known last-conv names first, else the last 4-D output."""
+    names = [l.name for l in model.layers]
+    for known in ("top_activation", "out_relu"):
+        if known in names:
+            return known
+    for layer in reversed(model.layers):
+        shape = getattr(layer, "output_shape", None)
+        if isinstance(shape, tuple) and len(shape) == 4:
+            return layer.name
+    raise ValueError("No convolutional layer found for Grad-CAM.")
 
 
 def get_gradcam_heatmap(

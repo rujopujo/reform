@@ -3,7 +3,7 @@ export_tfjs.py — Convert the trained Keras models to TensorFlow.js for on-devi
 
 Writes static/models/stage0/ and static/models/stage1/ (model.json + weights),
 which the web app loads to classify photos in the browser, offline. Weights are
-stored as float16, halving the download (about 4.5 MB per model) with no
+stored as float16, halving the download (about 12 MB per model) with no
 measurable change in predictions.
 
 Run again after retraining, then run scripts/calibrate.py.
@@ -13,7 +13,8 @@ this in a separate virtual environment:
 
     python -m venv .venv-tfjs
     .venv-tfjs\\Scripts\\activate          (Linux/macOS: source .venv-tfjs/bin/activate)
-    pip install "tensorflow-cpu==2.15.0" "keras==2.15.0" "tensorflowjs==4.17.0"
+    pip install "tensorflow-cpu==2.15.0" "keras==2.15.0"
+    pip install --no-deps "tensorflowjs==4.17.0"
     python scripts/export_tfjs.py
 """
 
@@ -43,7 +44,26 @@ try:
 except Exception:
     pass
 
-from tensorflowjs.converters.keras_h5_conversion import save_keras_model  # noqa: E402
+def _import_converter():
+    """Import only the Keras converter. tensorflowjs' package __init__ also imports its JAX and
+    TF-Decision-Forests converters, which need packages this export does not use, so a plain
+    `pip install --no-deps tensorflowjs==4.17.0` is enough."""
+    import importlib.util
+    import types
+    spec = importlib.util.find_spec("tensorflowjs")
+    if spec is None:
+        raise SystemExit("tensorflowjs is not installed: pip install --no-deps tensorflowjs==4.17.0")
+    root = spec.submodule_search_locations[0]
+    for name, path in (("tensorflowjs", root), ("tensorflowjs.converters", os.path.join(root, "converters"))):
+        if name not in sys.modules:
+            module = types.ModuleType(name)
+            module.__path__ = [path]
+            sys.modules[name] = module
+    from tensorflowjs.converters.keras_h5_conversion import save_keras_model
+    return save_keras_model
+
+
+save_keras_model = _import_converter()
 
 
 def main():

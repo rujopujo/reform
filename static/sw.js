@@ -6,7 +6,7 @@
  * and the recycler finder keep working without a connection.
  */
 
-const CACHE_NAME = "reform-v2.1.0";
+const CACHE_NAME = "reform-v2.2.0";
 
 const PRECACHE_ASSETS = [
   "/",
@@ -21,9 +21,11 @@ const PRECACHE_ASSETS = [
   "/static/icons/favicon.png",
   "/static/icons/icon.svg",
   "/static/models/stage0/model.json",
-  "/static/models/stage0/group1-shard1of1.bin",
+  "/static/models/stage0/group1-shard1of2.bin",
+  "/static/models/stage0/group1-shard2of2.bin",
   "/static/models/stage1/model.json",
-  "/static/models/stage1/group1-shard1of1.bin",
+  "/static/models/stage1/group1-shard1of2.bin",
+  "/static/models/stage1/group1-shard2of2.bin",
   "/api/bundle",
   "/api/recyclers",
   "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js",

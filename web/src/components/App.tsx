@@ -155,7 +155,7 @@ export function App() {
 
       <footer className="mt-16 max-w-[70ch] text-[13px] leading-relaxed text-graphite-soft">
         <p>
-          ReForm identifies six materials and seven common plastic items with two MobileNetV2 models (93.9% and 95.6%
+          ReForm identifies six materials and seven common plastic items with two EfficientNetV2 models (96.7% and 98.6%
           accurate on held-out photos). Advice follows India&apos;s E-Waste (Management) Rules, 2022 and is guidance only.{" "}
           <a className="underline" href="https://github.com/rujopujo/reform" target="_blank" rel="noopener noreferrer">
             Source code

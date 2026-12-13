@@ -64,7 +64,7 @@ def main():
         model = keras.models.load_model(str(ROOT / f"models/stage{stage}_model.keras"), compile=False)
 
         val_p, val_y = predict_split(model, stage, "val", names)
-        temps = np.round(np.arange(0.5, 5.01, 0.05), 2)
+        temps = np.round(np.arange(0.2, 5.01, 0.05), 2)
         best_t = float(min(temps, key=lambda t: nll(reform_core.apply_temperature(val_p, t), val_y)))
 
         test_p, test_y = predict_split(model, stage, "test", names)

@@ -1,33 +1,34 @@
-STAGE 1 TEST RESULTS (1149 images)
-Accuracy: 95.56%
+STAGE 1 TEST (1149 images)
+Accuracy: 98.61%
 
                 precision    recall  f1-score   support
 
-      keyboard       0.94      0.98      0.96       123
-         mouse       0.97      0.99      0.98       116
- other_plastic       0.94      0.92      0.93       250
-printer_casing       0.97      0.98      0.98       130
-        remote       0.98      0.98      0.98        52
-      tv_panel       0.96      0.92      0.94       119
-       unknown       0.95      0.96      0.96       359
+      keyboard      1.000     0.992     0.996       123
+         mouse      1.000     1.000     1.000       116
+ other_plastic      0.984     0.960     0.972       250
+printer_casing      0.985     1.000     0.992       130
+        remote      1.000     0.981     0.990        52
+      tv_panel      1.000     0.983     0.992       119
+       unknown      0.973     0.994     0.983       359
 
-      accuracy                           0.96      1149
-     macro avg       0.96      0.96      0.96      1149
-  weighted avg       0.96      0.96      0.96      1149
+      accuracy                          0.986      1149
+     macro avg      0.992     0.987     0.989      1149
+  weighted avg      0.986     0.986     0.986      1149
 
 Confusion matrix (rows = true, columns = predicted):
 classes: keyboard, mouse, other_plastic, printer_casing, remote, tv_panel, unknown
-  120     0     0     0     0     2     1   <- keyboard
-    1   115     0     0     0     0     0   <- mouse
-    0     2   229     4     0     1    14   <- other_plastic
-    0     0     1   128     0     1     0   <- printer_casing
+  122     0     0     0     0     0     1   <- keyboard
+    0   116     0     0     0     0     0   <- mouse
+    0     0   240     2     0     0     8   <- other_plastic
+    0     0     0   130     0     0     0   <- printer_casing
     0     0     0     0    51     0     1   <- remote
-    6     1     1     0     0   110     1   <- tv_panel
-    0     1    12     0     1     0   345   <- unknown
+    0     0     2     0     0   117     0   <- tv_panel
+    0     0     2     0     0     0   357   <- unknown
 
 Most common mistakes (count: true -> predicted):
-  14: other_plastic -> unknown
-  12: unknown -> other_plastic
-  6: tv_panel -> keyboard
-  4: other_plastic -> printer_casing
-  2: other_plastic -> mouse
+  8: other_plastic -> unknown
+  2: unknown -> other_plastic
+  2: tv_panel -> other_plastic
+  2: other_plastic -> printer_casing
+  1: remote -> unknown
+  1: keyboard -> unknown

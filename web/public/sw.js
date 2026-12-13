@@ -1,14 +1,16 @@
 // ReForm service worker: keeps the app, the AI models and the recycler list available offline.
-const CACHE = "reform-web-v1";
+const CACHE = "reform-web-v2";
 const PRECACHE = [
   "/",
   "/manifest.webmanifest",
   "/data/bundle.json",
   "/data/recyclers.json",
   "/models/stage0/model.json",
-  "/models/stage0/group1-shard1of1.bin",
+  "/models/stage0/group1-shard1of2.bin",
+  "/models/stage0/group1-shard2of2.bin",
   "/models/stage1/model.json",
-  "/models/stage1/group1-shard1of1.bin",
+  "/models/stage1/group1-shard1of2.bin",
+  "/models/stage1/group1-shard2of2.bin",
 ];
 
 self.addEventListener("install", (e) => {

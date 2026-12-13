@@ -364,3 +364,33 @@ FastAPI (`/api/health`, `/api/step1-classify`) and Streamlit both load the new m
 - `models_backup/` is no longer tracked and is git-ignored (the workflow says never to commit it); local copies are kept.
 - Removed duplicate root `training_log.txt` / `training_notes.md` (identical to the copies here) and the stale model copies in `reform_results/` (the production models live in `models/`).
 - Saved models no longer include optimizer state (about 9.6 MB each instead of 25 MB).
+
+## 12. EfficientNetV2-B0 (December 2026)
+
+The MobileNetV2 models (Stage 0 93.9%, Stage 1 95.6% test accuracy) were replaced by EfficientNetV2-B0,
+trained with `scripts/train_effnet.py` on an RTX 4050 Laptop GPU (6 GB) in Docker
+(`tensorflow/tensorflow:2.15.0-gpu`; TensorFlow 2.15 has no GPU support on native Windows).
+
+- **Recipe:** ImageNet weights; 3 epochs on the classifier head (Adam 1e-3), then the whole network
+  fine-tuned for up to 30 epochs (AdamW 2e-4, 1 warm-up epoch, cosine decay, weight decay 1e-5) with
+  BatchNorm statistics frozen, label smoothing 0.1, dropout 0.3, square-root class weights, batch 48,
+  mixed precision. Augmentation: random-resized crops (45-100% of the area, 20% of batches see the
+  whole photo), flips, ±15° rotation, brightness/contrast/saturation jitter. Best epoch by validation
+  accuracy is kept (early-stopping patience 8).
+- **Input contract unchanged:** pixels scaled to [-1, 1], whole photo resized to 224×224. ImageNet
+  mean/std normalisation is baked into the model as a frozen 1×1 depthwise convolution, so the
+  server, Streamlit app and TensorFlow.js code did not change.
+- **Results (test split):** Stage 0 96.71% (51 errors, was 95), Stage 1 98.61% (16 errors, was 51).
+  Flip test-time augmentation adds 0.2 points on Stage 0 and nothing on Stage 1, so the app does not use it.
+  Plastic→metal errors fell from 21 to 8; glass_screen recall rose from 88% to 91%; metal precision
+  from 77% to 90%.
+- **On device (TensorFlow.js, WebGL):** Stage 0 96.65% (1,500 / 1,552), Stage 1 98.61% (1,133 / 1,149),
+  about 30 ms per photo in a desktop browser.
+- **Training time:** Stage 0 8.4 min (stopped early at fine-tune epoch 13; best at epoch 5),
+  Stage 1 12.7 min (30 epochs).
+- **Calibration:** label smoothing makes raw confidence under-stated; the fitted temperature is 0.65
+  for both stages (ECE 7.1% → 1.2% and 8.1% → 0.6%).
+- **Shipping:** `scripts/install_candidate.py` rebuilds the trained (nested) model with every layer at
+  the top level so Grad-CAM can reach `top_activation`, copies weights by layer name, checks outputs are
+  identical, and backs up the previous models to `models_backup/`. TensorFlow.js models are 12 MB each
+  (float16), up from 4.5 MB.

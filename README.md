@@ -33,11 +33,11 @@ Item photo
 Quality check: reject blank or tiny photos, warn if dark or blurry
     │
     ▼
-Stage 0: material classifier (MobileNetV2, 6 classes, calibrated, 70% threshold)
+Stage 0: material classifier (EfficientNetV2-B0, 6 classes, calibrated, 70% threshold)
     ├─► metal, PCB, glass_screen, battery ──► recovery route from data/nonplastic_routes.json
     │
     ▼ plastic
-Stage 1: item classifier (MobileNetV2, 7 classes, calibrated)
+Stage 1: item classifier (EfficientNetV2-B0, 7 classes, calibrated)
     │     low confidence or "unknown" falls back to other_plastic
     ▼
 Resin-code photo (optional, needs the server)
@@ -65,26 +65,26 @@ Accuracy on the held-out test split (15% of the dataset, not used in training):
 
 | Model | Test images | Accuracy |
 |---|---|---|
-| Stage 0: material | 1,552 | 93.9% |
-| Stage 1: plastic item | 1,149 | 95.6% |
+| Stage 0: material | 1,552 | 96.7% |
+| Stage 1: plastic item | 1,149 | 98.6% |
 
-Per-class precision and recall are in [reform_results/stage0_test_report.txt](reform_results/stage0_test_report.txt) and [reform_results/stage1_test_report.txt](reform_results/stage1_test_report.txt). The most common remaining error is plastic predicted as metal.
+Both models are EfficientNetV2-B0, fully fine-tuned. They replaced MobileNetV2 models that scored 93.9% and 95.6% on the same split; the switch halved the errors (Stage 0: 95 to 51 wrong, Stage 1: 51 to 16). Per-class precision and recall are in [reform_results/stage0_test_report.txt](reform_results/stage0_test_report.txt) and [reform_results/stage1_test_report.txt](reform_results/stage1_test_report.txt). The most common remaining errors are plastic confused with unknown objects, and plastic predicted as metal.
 
-**Calibration.** Raw network confidence was slightly over-stated. `scripts/calibrate.py` fits a temperature on the validation split (results in [models/calibration.json](models/calibration.json)):
+**Calibration.** Training with label smoothing leaves the raw confidence under-stated. `scripts/calibrate.py` fits a temperature on the validation split (results in [models/calibration.json](models/calibration.json)):
 
 | Model | Calibration error before → after | Share of test photos above 70% | Accuracy on those |
 |---|---|---|---|
-| Stage 0: material | 2.9% → 1.3% | 92.9% | 96.5% |
-| Stage 1: plastic item | 2.6% → 1.0% | 94.4% | 97.4% |
+| Stage 0: material | 7.1% → 1.2% | 96.9% | 98.1% |
+| Stage 1: plastic item | 8.1% → 0.6% | 99.4% | 98.8% |
 
-**On-device models.** The TensorFlow.js models store weights as float16 (4.5 MB each). Run in the browser on the same test split, through the same quality check and calibration as the app:
+**On-device models.** The TensorFlow.js models store weights as float16 (12 MB each). Run in the browser on the same test split, with the same preprocessing and calibration as the app:
 
 | Model | Server (Keras) | On device (TensorFlow.js) |
 |---|---|---|
-| Stage 0: material | 93.9% | 94.1% (1,460 / 1,552) |
-| Stage 1: plastic item | 95.6% | 95.0% (1,092 / 1,149) |
+| Stage 0: material | 96.7% | 96.6% (1,500 / 1,552) |
+| Stage 1: plastic item | 98.6% | 98.6% (1,133 / 1,149) |
 
-None of the 1,552 Stage 0 test photos was rejected by the quality check; 36 (2.3%) got a dark or blurry warning. Classification takes about 0.1 s per photo in the browser (WebGL).
+None of the 1,552 Stage 0 test photos was rejected by the quality check; 36 (2.3%) got a dark or blurry warning. Classification takes about 30 ms per photo in a desktop browser (WebGL); phones are several times slower.
 
 ## Getting started
 
@@ -197,26 +197,23 @@ python scripts/add_images.py --status    # class counts per split
 
 ### Train
 
-The shipped models were trained with `scripts/train_full.py`, using MobileNetV2 transfer learning with class weights for the imbalanced classes. Settings are in the `CONFIG` block at the top of the file, and the comment there records the recipe used for the current models. A run replaces the files in `models/`, and the previous models are backed up to `models_backup/` first. `scripts/train_dryrun.py` is a timing run of the same pipeline; it writes to `models/_dryrun/` and never touches the real models.
+The shipped models were trained with `scripts/train_effnet.py`: EfficientNetV2-B0 (ImageNet weights), a few epochs on the new classifier head, then the whole network fine-tuned with AdamW, warm-up and cosine decay, label smoothing 0.1, square-root class weights, and random-resized crops, flips, rotations and colour jitter. Each model trains in about 10 minutes on a 6 GB laptop GPU. TensorFlow 2.15 has no GPU support on native Windows, so on Windows run it in Docker:
 
 ```bash
-python scripts/train_full.py
+docker run --gpus all --rm -v "%cd%":/work -w /work tensorflow/tensorflow:2.15.0-gpu \
+    bash -c "pip install -q 'numpy<2' 'scikit-learn<1.6' && python scripts/train_effnet.py --stage 0 1"
 ```
 
-The same pipeline is available as a notebook in `notebooks/train_pipeline.ipynb`.
-
-`scripts/train_models.py` is a simpler command-line trainer:
+Results go to `models/candidates/effnetv2b0/` and never touch the shipped models. To ship a candidate, then regenerate calibration, the browser models and the web app's copy:
 
 ```bash
-python scripts/train_models.py --stage 1     # or --stage 0, --stage all
-```
-
-After retraining, regenerate the browser models and the calibration:
-
-```bash
-python scripts/export_tfjs.py      # needs tensorflowjs; see the script for setup
+python scripts/install_candidate.py effnetv2b0   # backs up models/ to models_backup/ first
 python scripts/calibrate.py
+python scripts/export_tfjs.py                    # needs tensorflowjs; see the script for setup
+python scripts/build_web_bundle.py
 ```
+
+The earlier MobileNetV2 pipeline is still in `scripts/train_full.py` (and `notebooks/train_pipeline.ipynb`); `scripts/train_models.py` is a simpler command-line trainer for it.
 
 `notebooks/backbone_comparison.ipynb` compares MobileNetV2, EfficientNetB0 and MobileNetV3Large; the results are in [models/model_comparison.json](models/model_comparison.json). The full data-collection and training procedure is in [docs/TRAINING_WORKFLOW.md](docs/TRAINING_WORKFLOW.md); training history is in [reform_results/training_notes.md](reform_results/training_notes.md).
 
@@ -243,8 +240,10 @@ reform/
 │   ├── sw.js                   Service worker: offline caching of the app, models and data
 │   └── models/                 TensorFlow.js versions of both models
 ├── scripts/
-│   ├── train_full.py           Training script for the shipped models
-│   ├── train_dryrun.py         Timing run (writes to models/_dryrun)
+│   ├── train_effnet.py         Training script for the shipped models (EfficientNetV2)
+│   ├── install_candidate.py    Ships a trained candidate into models/
+│   ├── train_full.py           Earlier MobileNetV2 training pipeline
+│   ├── train_dryrun.py         Timing run of train_full.py (writes to models/_dryrun)
 │   ├── train_models.py         Command-line trainer
 │   ├── add_images.py           Dataset ingestion and splitting
 │   ├── download_datasets.py    Kaggle dataset downloader
@@ -255,6 +254,7 @@ reform/
 │   ├── eval_test.py            Test-split evaluation
 │   ├── calibrate.py            Fits confidence calibration (models/calibration.json)
 │   ├── export_tfjs.py          Converts the models to TensorFlow.js
+│   ├── build_web_bundle.py     Copies models and offline data into web/public
 │   ├── check_env.py            Environment and GPU check
 │   └── start_tunnel.bat/.ps1   Server and Cloudflare tunnel launchers
 ├── data/

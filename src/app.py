@@ -32,14 +32,14 @@ import tensorflow as tf
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input as mnv2_preprocess
 
 try:
-    from .gradcam import get_gradcam_heatmap, overlay_heatmap
+    from .gradcam import find_last_conv_layer, get_gradcam_heatmap, overlay_heatmap
     from . import reform_core as core
 except (ImportError, ValueError):
     try:
-        from src.gradcam import get_gradcam_heatmap, overlay_heatmap
+        from src.gradcam import find_last_conv_layer, get_gradcam_heatmap, overlay_heatmap
         from src import reform_core as core
     except (ImportError, ModuleNotFoundError):
-        from gradcam import get_gradcam_heatmap, overlay_heatmap
+        from gradcam import find_last_conv_layer, get_gradcam_heatmap, overlay_heatmap
         import reform_core as core
 
 # ── Silence TF logs ──────────────────────────────────────────────────────────
@@ -71,8 +71,6 @@ RESIN_CODES = [">ABS<", ">PC+ABS<", ">PC<", ">PS<", ">HIPS<",
                ">PP<", ">PVC<", ">PE<", ">HDPE<", ">LDPE<",
                ">PET<", ">ABS+PC<"]
 
-# Last conv layer name for Grad-CAM (MobileNetV2)
-LAST_CONV_LAYER = "out_relu"
 
 # ── Cross-Platform Keras 2.15 Model Store Compatibility Patch ─────────────────
 try:
@@ -156,7 +154,7 @@ def pil_to_bgr(pil_img: Image.Image) -> np.ndarray:
 
 def preprocess_image(bgr_img: np.ndarray) -> tuple:
     """
-    Resize, convert BGR→RGB, apply MobileNetV2 preprocessing.
+    Resize, convert BGR→RGB, scale pixels to [-1, 1] (the models' input range).
 
     Returns:
         tensor       : float32 (1, IMG_SIZE, IMG_SIZE, 3) ready for model.predict
@@ -193,7 +191,7 @@ def make_gradcam_overlay(model, tensor, rgb_uint8, class_idx):
     Falls back gracefully if Grad-CAM fails (wrong layer name, shape issue).
     """
     try:
-        heatmap = get_gradcam_heatmap(model, tensor, class_idx, LAST_CONV_LAYER)
+        heatmap = get_gradcam_heatmap(model, tensor, class_idx, find_last_conv_layer(model))
         return overlay_heatmap(rgb_uint8, heatmap, alpha=0.4)
     except Exception as e:
         st.warning(f"Grad-CAM unavailable: {e}")

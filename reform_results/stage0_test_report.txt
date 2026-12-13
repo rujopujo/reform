@@ -1,31 +1,32 @@
-STAGE 0 TEST RESULTS (1552 images)
-Accuracy: 93.88%
+STAGE 0 TEST (1552 images)
+Accuracy: 96.71%
 
               precision    recall  f1-score   support
 
-         PCB       0.92      0.98      0.95       124
-     battery       0.97      0.95      0.96       125
-glass_screen       0.86      0.88      0.87       101
-       metal       0.77      0.98      0.87       121
-     plastic       0.99      0.94      0.96       865
-     unknown       0.91      0.92      0.92       216
+         PCB      0.992     0.984     0.988       124
+     battery      0.953     0.976     0.964       125
+glass_screen      0.929     0.911     0.920       101
+       metal      0.900     0.967     0.932       121
+     plastic      0.984     0.973     0.979       865
+     unknown      0.954     0.954     0.954       216
 
-    accuracy                           0.94      1552
-   macro avg       0.90      0.94      0.92      1552
-weighted avg       0.94      0.94      0.94      1552
+    accuracy                          0.967      1552
+   macro avg      0.952     0.961     0.956      1552
+weighted avg      0.968     0.967     0.967      1552
 
 Confusion matrix (rows = true, columns = predicted):
 classes: PCB, battery, glass_screen, metal, plastic, unknown
-  122     0     0     0     0     2   <- PCB
-    0   119     0     2     4     0   <- battery
-    0     0    89    10     0     2   <- glass_screen
-    0     0     1   119     1     0   <- metal
-    5     4    11    21   809    15   <- plastic
-    6     0     2     2     7   199   <- unknown
+  122     1     0     0     1     0   <- PCB
+    0   122     0     0     3     0   <- battery
+    0     0    92     4     2     3   <- glass_screen
+    0     1     1   117     2     0   <- metal
+    0     4     4     8   842     7   <- plastic
+    1     0     2     1     6   206   <- unknown
 
 Most common mistakes (count: true -> predicted):
-  21: plastic -> metal
-  15: plastic -> unknown
-  11: plastic -> glass_screen
-  10: glass_screen -> metal
-  7: unknown -> plastic
+  8: plastic -> metal
+  7: plastic -> unknown
+  6: unknown -> plastic
+  4: plastic -> glass_screen
+  4: plastic -> battery
+  4: glass_screen -> metal
